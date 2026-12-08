@@ -1,0 +1,149 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Carga Valle",
+        "description": "Entidades de las que sale la decisión. Se pueden cambiar después en Configurar. El margen de la previsión solar y la prudencia con el consumo se ajustan luego, desde las entidades del dispositivo. Empieza en simulación: no toca nada hasta que enciendas «Control».",
+        "data": {
+          "soc": "Carga de la batería (SOC)",
+          "capacidad_bateria": "Capacidad de la batería",
+          "potencia_red": "Potencia máxima de la red",
+          "consumo": "Consumo de la casa",
+          "tarifa_hoy": "Hoy hay periodos",
+          "tarifa_manana": "Mañana hay periodos",
+          "prevision_hoy": "Previsión solar de hoy",
+          "prevision_manana": "Previsión solar de mañana",
+          "objetivo_carga": "Objetivo de la carga desde la red",
+          "interruptor_carga": "Carga desde la red",
+          "minimo_1": "SOC mínimo del tramo 1 (00–08, Valle)",
+          "minimo_2": "SOC mínimo del tramo 2 (08–10, Llano)",
+          "minimo_3": "SOC mínimo del tramo 3 (10–14, Punta)",
+          "minimo_4": "SOC mínimo del tramo 4 (14–18, Llano)",
+          "minimo_5": "SOC mínimo del tramo 5 (18–22, Punta)",
+          "minimo_6": "SOC mínimo del tramo 6 (22–24, Llano)",
+          "minimo_valle": "SOC mínimo en los días de Valle entero"
+        },
+        "data_description": {
+          "soc": "En %.",
+          "capacidad_bateria": "Capacidad útil, en kWh. Con ella se calcula cuánto sube y baja el SOC (rendimientos típicos: 98 % cargando con sol, 90 % desde la red y 94 % descargando).",
+          "potencia_red": "En kW: lo más que el inversor deja importar. Lo que no gasta la casa de noche es lo que queda para cargar la batería.",
+          "consumo": "En W o kW: todo lo que gasta la casa. Se aprende de sus estadísticas horarias (necesita «state_class: measurement»): al darse de alta, las cuatro últimas semanas, y después cada madrugada el día anterior.",
+          "tarifa_hoy": "Encendido los días con Punta y Llano; apagado los de Valle las 24 horas (sábados, domingos y festivos nacionales de fecha fija). No sirve un calendario laboral: los festivos autonómicos tienen tarifa normal.",
+          "tarifa_manana": "Lo mismo para mañana. Sin él, mañana sale del calendario de la tarifa (fines de semana y festivos nacionales de fecha fija).",
+          "prevision_hoy": "Sensor de Solcast «Pronóstico hoy», con el detalle por horas o por medias horas en sus atributos.",
+          "prevision_manana": "Sensor de Solcast «Pronóstico mañana». Sirve para enseñar de día lo que hará la noche siguiente y para tener la previsión del día que empieza justo después de medianoche.",
+          "objetivo_carga": "Ayudante con el SOC hasta el que cargar desde la red. Con «Control» encendido, la integración escribe aquí el objetivo antes de encender la carga.",
+          "interruptor_carga": "Lo que pone en marcha la carga desde la red. Con «Control» encendido, la integración lo enciende cuando hace falta, pero nunca lo apaga: parar al llegar al objetivo, si sale el sol o al acabar el Valle es cosa de lo que tengas detrás (una automatización).",
+          "minimo_1": "Hasta qué SOC deja bajar el inversor la batería de 00 a 08 (100: no descarga). Sin él, 100.",
+          "minimo_2": "Hasta qué SOC deja bajar el inversor la batería en ese tramo. Sin él, 20.",
+          "minimo_3": "Hasta qué SOC deja bajar el inversor la batería en ese tramo. Sin él, 20.",
+          "minimo_4": "Hasta qué SOC deja bajar el inversor la batería en ese tramo. Sin él, 20.",
+          "minimo_5": "Hasta qué SOC deja bajar el inversor la batería en ese tramo. Sin él, 20.",
+          "minimo_6": "Hasta qué SOC deja bajar el inversor la batería en ese tramo. Sin él, 20.",
+          "minimo_valle": "Hasta qué SOC deja bajar el inversor la batería en los días de Valle entero. Sin él, 100."
+        }
+      }
+    },
+    "error": {
+      "misma_entidad": "Hay una entidad repetida en dos campos."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Entidades de Carga Valle",
+        "description": "Cambia las entidades de origen. Los ajustes y lo aprendido se conservan.",
+        "data": {
+          "soc": "Carga de la batería (SOC)",
+          "capacidad_bateria": "Capacidad de la batería",
+          "potencia_red": "Potencia máxima de la red",
+          "consumo": "Consumo de la casa",
+          "tarifa_hoy": "Hoy hay periodos",
+          "tarifa_manana": "Mañana hay periodos",
+          "prevision_hoy": "Previsión solar de hoy",
+          "prevision_manana": "Previsión solar de mañana",
+          "objetivo_carga": "Objetivo de la carga desde la red",
+          "interruptor_carga": "Carga desde la red",
+          "minimo_1": "SOC mínimo del tramo 1 (00–08, Valle)",
+          "minimo_2": "SOC mínimo del tramo 2 (08–10, Llano)",
+          "minimo_3": "SOC mínimo del tramo 3 (10–14, Punta)",
+          "minimo_4": "SOC mínimo del tramo 4 (14–18, Llano)",
+          "minimo_5": "SOC mínimo del tramo 5 (18–22, Punta)",
+          "minimo_6": "SOC mínimo del tramo 6 (22–24, Llano)",
+          "minimo_valle": "SOC mínimo en los días de Valle entero"
+        },
+        "data_description": {
+          "soc": "En %.",
+          "capacidad_bateria": "Capacidad útil, en kWh. Con ella se calcula cuánto sube y baja el SOC (rendimientos típicos: 98 % cargando con sol, 90 % desde la red y 94 % descargando).",
+          "potencia_red": "En kW: lo más que el inversor deja importar. Lo que no gasta la casa de noche es lo que queda para cargar la batería.",
+          "consumo": "En W o kW: todo lo que gasta la casa. Se aprende de sus estadísticas horarias (necesita «state_class: measurement»): al darse de alta, las cuatro últimas semanas, y después cada madrugada el día anterior.",
+          "tarifa_hoy": "Encendido los días con Punta y Llano; apagado los de Valle las 24 horas (sábados, domingos y festivos nacionales de fecha fija). No sirve un calendario laboral: los festivos autonómicos tienen tarifa normal.",
+          "tarifa_manana": "Lo mismo para mañana. Sin él, mañana sale del calendario de la tarifa (fines de semana y festivos nacionales de fecha fija).",
+          "prevision_hoy": "Sensor de Solcast «Pronóstico hoy», con el detalle por horas o por medias horas en sus atributos.",
+          "prevision_manana": "Sensor de Solcast «Pronóstico mañana». Sirve para enseñar de día lo que hará la noche siguiente y para tener la previsión del día que empieza justo después de medianoche.",
+          "objetivo_carga": "Ayudante con el SOC hasta el que cargar desde la red. Con «Control» encendido, la integración escribe aquí el objetivo antes de encender la carga.",
+          "interruptor_carga": "Lo que pone en marcha la carga desde la red. Con «Control» encendido, la integración lo enciende cuando hace falta, pero nunca lo apaga: parar al llegar al objetivo, si sale el sol o al acabar el Valle es cosa de lo que tengas detrás (una automatización).",
+          "minimo_1": "Hasta qué SOC deja bajar el inversor la batería de 00 a 08 (100: no descarga). Sin él, 100.",
+          "minimo_2": "Hasta qué SOC deja bajar el inversor la batería en ese tramo. Sin él, 20.",
+          "minimo_3": "Hasta qué SOC deja bajar el inversor la batería en ese tramo. Sin él, 20.",
+          "minimo_4": "Hasta qué SOC deja bajar el inversor la batería en ese tramo. Sin él, 20.",
+          "minimo_5": "Hasta qué SOC deja bajar el inversor la batería en ese tramo. Sin él, 20.",
+          "minimo_6": "Hasta qué SOC deja bajar el inversor la batería en ese tramo. Sin él, 20.",
+          "minimo_valle": "Hasta qué SOC deja bajar el inversor la batería en los días de Valle entero. Sin él, 100."
+        }
+      }
+    },
+    "error": {
+      "misma_entidad": "Hay una entidad repetida en dos campos."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "estado": {
+        "name": "Estado",
+        "state": {
+          "esperando": "Esperando",
+          "cargara": "Cargará esta noche",
+          "cargando": "Cargando",
+          "cargada": "Cargada",
+          "no_hace_falta": "No hace falta",
+          "dia_valle": "Día de Valle",
+          "sin_datos": "Sin datos"
+        }
+      },
+      "motivo": {
+        "name": "Motivo"
+      },
+      "objetivo": {
+        "name": "SOC necesario al acabar el Valle"
+      },
+      "energia": {
+        "name": "Energía de red para la carga"
+      },
+      "importacion_prevista": {
+        "name": "Importación prevista en Punta"
+      },
+      "consumo_casa": {
+        "name": "Consumo previsto de la casa de día"
+      }
+    },
+    "binary_sensor": {
+      "orden": {
+        "name": "Orden de cargar"
+      }
+    },
+    "switch": {
+      "control": {
+        "name": "Control"
+      }
+    },
+    "number": {
+      "margen_prevision": {
+        "name": "Margen de la previsión solar"
+      },
+      "prudencia": {
+        "name": "Prudencia con el consumo"
+      }
+    }
+  }
+}

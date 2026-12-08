@@ -1,0 +1,149 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Carga Valle",
+        "description": "Entities the decision is based on. They can be changed later in Configure. The solar forecast margin and the consumption caution are set afterwards, from the device entities. It starts in simulation: it does not touch anything until you turn on «Control».",
+        "data": {
+          "soc": "Battery charge (SOC)",
+          "capacidad_bateria": "Battery capacity",
+          "potencia_red": "Maximum grid power",
+          "consumo": "House consumption",
+          "tarifa_hoy": "Today has tariff periods",
+          "tarifa_manana": "Tomorrow has tariff periods",
+          "prevision_hoy": "Today's solar forecast",
+          "prevision_manana": "Tomorrow's solar forecast",
+          "objetivo_carga": "Grid charge target",
+          "interruptor_carga": "Grid charge",
+          "minimo_1": "Minimum SOC, slot 1 (00–08, off-peak)",
+          "minimo_2": "Minimum SOC, slot 2 (08–10, mid-peak)",
+          "minimo_3": "Minimum SOC, slot 3 (10–14, peak)",
+          "minimo_4": "Minimum SOC, slot 4 (14–18, mid-peak)",
+          "minimo_5": "Minimum SOC, slot 5 (18–22, peak)",
+          "minimo_6": "Minimum SOC, slot 6 (22–24, mid-peak)",
+          "minimo_valle": "Minimum SOC on all-day off-peak days"
+        },
+        "data_description": {
+          "soc": "In %.",
+          "capacidad_bateria": "Usable capacity, in kWh. It is used to work out how the SOC goes up and down (typical efficiencies: 98 % charging from the sun, 90 % from the grid and 94 % discharging).",
+          "potencia_red": "In kW: the most the inverter lets you import. What the house does not use at night is what is left to charge the battery.",
+          "consumo": "In W or kW: everything the house uses. It is learned from its hourly statistics (it needs «state_class: measurement»): the last four weeks when it is set up, and then the previous day every night.",
+          "tarifa_hoy": "On for days with peak and mid-peak periods; off for all-day off-peak days (Saturdays, Sundays and fixed-date national holidays). A work calendar will not do: regional holidays have the normal tariff.",
+          "tarifa_manana": "The same for tomorrow. Without it, tomorrow comes from the tariff calendar (weekends and fixed-date national holidays).",
+          "prevision_hoy": "Solcast «Forecast today» sensor, with the hourly or half-hourly detail in its attributes.",
+          "prevision_manana": "Solcast «Forecast tomorrow» sensor. It is used to show during the day what the next night will do, and to have the forecast of the new day right after midnight.",
+          "objetivo_carga": "Helper with the SOC to charge up to from the grid. With «Control» on, the integration writes the target here before turning the charge on.",
+          "interruptor_carga": "What starts charging from the grid. With «Control» on, the integration turns it on when needed, but never turns it off: stopping when the target is reached, when the sun comes out or when off-peak ends is up to whatever you have behind it (an automation).",
+          "minimo_1": "How low the inverter lets the battery go from 00 to 08 (100: no discharge). Without it, 100.",
+          "minimo_2": "How low the inverter lets the battery go in that slot. Without it, 20.",
+          "minimo_3": "How low the inverter lets the battery go in that slot. Without it, 20.",
+          "minimo_4": "How low the inverter lets the battery go in that slot. Without it, 20.",
+          "minimo_5": "How low the inverter lets the battery go in that slot. Without it, 20.",
+          "minimo_6": "How low the inverter lets the battery go in that slot. Without it, 20.",
+          "minimo_valle": "How low the inverter lets the battery go on all-day off-peak days. Without it, 100."
+        }
+      }
+    },
+    "error": {
+      "misma_entidad": "The same entity is used in two fields."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Carga Valle entities",
+        "description": "Change the source entities. Settings and what has been learned are kept.",
+        "data": {
+          "soc": "Battery charge (SOC)",
+          "capacidad_bateria": "Battery capacity",
+          "potencia_red": "Maximum grid power",
+          "consumo": "House consumption",
+          "tarifa_hoy": "Today has tariff periods",
+          "tarifa_manana": "Tomorrow has tariff periods",
+          "prevision_hoy": "Today's solar forecast",
+          "prevision_manana": "Tomorrow's solar forecast",
+          "objetivo_carga": "Grid charge target",
+          "interruptor_carga": "Grid charge",
+          "minimo_1": "Minimum SOC, slot 1 (00–08, off-peak)",
+          "minimo_2": "Minimum SOC, slot 2 (08–10, mid-peak)",
+          "minimo_3": "Minimum SOC, slot 3 (10–14, peak)",
+          "minimo_4": "Minimum SOC, slot 4 (14–18, mid-peak)",
+          "minimo_5": "Minimum SOC, slot 5 (18–22, peak)",
+          "minimo_6": "Minimum SOC, slot 6 (22–24, mid-peak)",
+          "minimo_valle": "Minimum SOC on all-day off-peak days"
+        },
+        "data_description": {
+          "soc": "In %.",
+          "capacidad_bateria": "Usable capacity, in kWh. It is used to work out how the SOC goes up and down (typical efficiencies: 98 % charging from the sun, 90 % from the grid and 94 % discharging).",
+          "potencia_red": "In kW: the most the inverter lets you import. What the house does not use at night is what is left to charge the battery.",
+          "consumo": "In W or kW: everything the house uses. It is learned from its hourly statistics (it needs «state_class: measurement»): the last four weeks when it is set up, and then the previous day every night.",
+          "tarifa_hoy": "On for days with peak and mid-peak periods; off for all-day off-peak days (Saturdays, Sundays and fixed-date national holidays). A work calendar will not do: regional holidays have the normal tariff.",
+          "tarifa_manana": "The same for tomorrow. Without it, tomorrow comes from the tariff calendar (weekends and fixed-date national holidays).",
+          "prevision_hoy": "Solcast «Forecast today» sensor, with the hourly or half-hourly detail in its attributes.",
+          "prevision_manana": "Solcast «Forecast tomorrow» sensor. It is used to show during the day what the next night will do, and to have the forecast of the new day right after midnight.",
+          "objetivo_carga": "Helper with the SOC to charge up to from the grid. With «Control» on, the integration writes the target here before turning the charge on.",
+          "interruptor_carga": "What starts charging from the grid. With «Control» on, the integration turns it on when needed, but never turns it off: stopping when the target is reached, when the sun comes out or when off-peak ends is up to whatever you have behind it (an automation).",
+          "minimo_1": "How low the inverter lets the battery go from 00 to 08 (100: no discharge). Without it, 100.",
+          "minimo_2": "How low the inverter lets the battery go in that slot. Without it, 20.",
+          "minimo_3": "How low the inverter lets the battery go in that slot. Without it, 20.",
+          "minimo_4": "How low the inverter lets the battery go in that slot. Without it, 20.",
+          "minimo_5": "How low the inverter lets the battery go in that slot. Without it, 20.",
+          "minimo_6": "How low the inverter lets the battery go in that slot. Without it, 20.",
+          "minimo_valle": "How low the inverter lets the battery go on all-day off-peak days. Without it, 100."
+        }
+      }
+    },
+    "error": {
+      "misma_entidad": "The same entity is used in two fields."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "estado": {
+        "name": "State",
+        "state": {
+          "esperando": "Waiting",
+          "cargara": "Will charge tonight",
+          "cargando": "Charging",
+          "cargada": "Charged",
+          "no_hace_falta": "Not needed",
+          "dia_valle": "Off-peak day",
+          "sin_datos": "No data"
+        }
+      },
+      "motivo": {
+        "name": "Reason"
+      },
+      "objetivo": {
+        "name": "SOC needed at the end of off-peak"
+      },
+      "energia": {
+        "name": "Grid energy for the charge"
+      },
+      "importacion_prevista": {
+        "name": "Expected peak import"
+      },
+      "consumo_casa": {
+        "name": "Expected daytime house consumption"
+      }
+    },
+    "binary_sensor": {
+      "orden": {
+        "name": "Charge order"
+      }
+    },
+    "switch": {
+      "control": {
+        "name": "Control"
+      }
+    },
+    "number": {
+      "margen_prevision": {
+        "name": "Solar forecast margin"
+      },
+      "prudencia": {
+        "name": "Consumption caution"
+      }
+    }
+  }
+}

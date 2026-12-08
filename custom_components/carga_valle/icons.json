@@ -1,0 +1,57 @@
+{
+  "entity": {
+    "sensor": {
+      "estado": {
+        "default": "mdi:battery-clock-outline",
+        "state": {
+          "esperando": "mdi:timer-sand",
+          "cargara": "mdi:battery-arrow-up-outline",
+          "cargando": "mdi:battery-charging-high",
+          "cargada": "mdi:battery-check",
+          "no_hace_falta": "mdi:white-balance-sunny",
+          "dia_valle": "mdi:calendar-weekend",
+          "sin_datos": "mdi:help-circle-outline"
+        }
+      },
+      "motivo": {
+        "default": "mdi:comment-text-outline"
+      },
+      "objetivo": {
+        "default": "mdi:battery-arrow-up"
+      },
+      "energia": {
+        "default": "mdi:lightning-bolt"
+      },
+      "importacion_prevista": {
+        "default": "mdi:transmission-tower-import"
+      },
+      "consumo_casa": {
+        "default": "mdi:home-lightning-bolt-outline"
+      }
+    },
+    "binary_sensor": {
+      "orden": {
+        "default": "mdi:battery-outline",
+        "state": {
+          "on": "mdi:battery-charging"
+        }
+      }
+    },
+    "switch": {
+      "control": {
+        "default": "mdi:robot-off-outline",
+        "state": {
+          "on": "mdi:robot-outline"
+        }
+      }
+    },
+    "number": {
+      "margen_prevision": {
+        "default": "mdi:weather-partly-cloudy"
+      },
+      "prudencia": {
+        "default": "mdi:shield-half-full"
+      }
+    }
+  }
+}

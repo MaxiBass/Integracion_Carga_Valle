@@ -1,0 +1,94 @@
+# Integracion_Carga_Valle
+
+Repositorio de la integración custom de Home Assistant «Carga Valle»
+(dominio `carga_valle`) de Maxi: decide, en la madrugada de los días con
+tarifa por periodos, hasta qué SOC cargar la batería desde la red en Valle
+para que ese día no se importe en Punta. Hermana de Termo Solar
+(`../Integracion_Termo_Solar`), con la misma forma: decisión pura con
+pruebas, simulación primero y un sensor que explica cada decisión.
+
+**Estado (8-dic-2026): v0.1.0 escrita, con pruebas y documentación, y subida
+a GitHub; sin instalar en Home Assistant.** El análisis con datos reales y
+lo que queda por hacer, en `privado/TRASPASO.md`.
+
+Es **público**, porque HACS no lee repos privados. Por eso:
+
+- **Nunca** subir datos reales de casa (consumos, horarios, precios). Las
+  pruebas y la documentación usan valores inventados.
+- `privado/` está en `.gitignore`: ahí van el traspaso, los datos reales y
+  las comprobaciones con ellos. Antes de cada push, revisar que no se cuela.
+
+## Entorno
+
+- Repo local: `~/Downloads/GitHub/Integracion_Carga_Valle`; en GitHub,
+  `MaxiBass/Integracion_Carga_Valle` (público, rama `main`).
+- HA real por Samba: `/Volumes/config` (cómo montarlo, en la skill
+  `home-assistant-casa`).
+- Flujo de `git push` y reglas: `~/.claude/CLAUDE.md`.
+- HACS sigue commits, no versiones: para instalar sin la interfaz,
+  `update.install` sobre la entidad `update.*` con `version` = hash corto.
+
+## Estructura
+
+```
+custom_components/carga_valle/
+  plan.py         la decisión (sin Home Assistant): simula_dia, objetivo,
+                  planear, decidir y Perfil (el consumo con prudencia)
+  gestor.py       lee entradas, llama a plan, manda, aprende del recorder, disco
+  const.py        entidades de origen, ajustes y tiempos
+  __init__.py     alta y baja de la entrada
+  sensor.py       estado, motivo, objetivo, energía, importación prevista, consumo
+  binary_sensor.py  «Orden de cargar»
+  switch.py       «Control» (apagado = simulación)
+  number.py       margen de la previsión solar y prudencia
+  entity.py       base de las entidades y dispositivo
+  config_flow.py  alta y Configurar (entidades de origen, capacidad y potencia)
+  diagnostics.py  diagnóstico descargable
+  strings.json, translations/, icons.json
+  brand/          icono propio (HA lo lee de aquí al arrancar)
+docs/DECISIONES.md  por qué es así; NO va en custom_components
+docs/icono/generar.py  dibuja brand/icon.png e icon@2x.png (necesita pillow)
+tests/test_carga_valle.py
+privado/            NO se sube: traspaso, datos reales, backtest con plan.py
+```
+
+## Antes de tocar nada, lee `docs/DECISIONES.md`
+
+- No cambiar los `entity_id` ni los `unique_id` (§7).
+- Simulación primero: «Control» apagado por defecto; no toca nada.
+- Con «Control» encendido solo escribe en `input_number.cargar_de_grid_soc`
+  y enciende `input_boolean.cargar_de_grid`, en ese orden (§5). **Nunca
+  apaga nada**: parar la carga es cosa de la automatización de Maxi «On/Off
+  Carga de Grid». No escribir directamente en el inversor Deye.
+- El día de tarifa sale de `binary_sensor.tarifa_dia_laborable`, no de
+  `binary_sensor.dia_laborable` (calendario laboral).
+- Lo aprendido vive en `.storage/carga_valle` (§6). Pedir guardar solo
+  cuando algo cambie: el almacén de HA aplaza la escritura con cada
+  petición.
+- Si cambia la decisión (`plan.py`), repetir el backtest de
+  `privado/analisis/backtest_plan.py` (necesita un Python con pandas) y
+  compararlo con las tablas de `privado/TRASPASO.md`.
+- Reiniciar Home Assistant, solo con el «sí» de Maxi.
+
+## Flujo para editar
+
+1. Editar en el repo, dentro de `custom_components/carga_valle/`.
+2. Pasar las pruebas (abajo).
+3. Commit y push, revisando antes el diff y que no va nada de `privado/`
+   (ver `~/.claude/CLAUDE.md`).
+4. Subir la `version` de `manifest.json` cuando esté listo para probar.
+5. Actualizar desde HACS (o `update.install`) y reiniciar HA (preguntando).
+
+No copiar directamente en `/Volumes/config/custom_components/carga_valle`
+sin editar antes en el repo.
+
+## Pruebas
+
+```bash
+python3 -m venv /tmp/hav
+/tmp/hav/bin/pip install homeassistant==2026.11.0
+/tmp/hav/bin/python tests/test_carga_valle.py
+```
+
+El venv de `/tmp` lo borra a medias la limpieza de macOS; si `import
+homeassistant` falla, recrearlo con `python3 -m venv --clear /tmp/hav`.

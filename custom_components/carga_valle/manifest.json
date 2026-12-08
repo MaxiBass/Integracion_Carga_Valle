@@ -1,0 +1,14 @@
+{
+  "domain": "carga_valle",
+  "name": "Carga Valle",
+  "after_dependencies": ["recorder"],
+  "codeowners": ["@MaxiBass"],
+  "config_flow": true,
+  "documentation": "https://github.com/MaxiBass/Integracion_Carga_Valle",
+  "integration_type": "service",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/MaxiBass/Integracion_Carga_Valle/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "0.1.0"
+}

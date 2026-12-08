@@ -1,0 +1,217 @@
+# Decisiones de diseño
+
+Sin datos de la casa del autor: este repositorio es público.
+
+## 1. Para qué
+
+Asegurar la **Punta** en los días en que el sol no va a bastar, sin tener que
+acordarse de activar a mano la carga desde la red. **No busca ahorrar
+mucho**: pasar energía de Valle por la batería tiene un rendimiento en torno
+al 80–85 %, y frente al Llano casi no queda margen. Frente a la Punta sí. Por
+eso el objetivo es la Punta; el Llano se cubre con el sol que sobre.
+
+Cargar de más también cuesta: si luego hace sol, ese sol se exporta en vez de
+guardarse. Con el objetivo «solo Punta» se carga pocas noches.
+
+## 2. Cuándo decide
+
+- En la madrugada de los días con tarifa por periodos, al empezar el Valle
+  (a las 00:05), con la previsión solar de ese momento. Se empieza pronto
+  porque la potencia para cargar es poca: la importación máxima menos lo
+  que gasta la casa de noche.
+- Durante la madrugada la cuenta se rehace cada minuto con el SOC real, y la
+  carga acaba cuando llega a la consigna (§3). Para empezar a cargar tienen
+  que faltar más de 1 punto: una carga acabada no se repite porque la
+  batería pierda un poco parada.
+- Si el día es Valle entero no hace nada: la carga del siguiente día con
+  periodos se decide esa madrugada, con el sol del día anterior ya en la
+  batería.
+- De día enseña lo que hará esa noche: simula lo que queda del día para
+  saber con qué SOC se llegará a medianoche y planea la madrugada con la
+  previsión de mañana.
+
+**Día de tarifa no es día laborable.** En la 2.0TD son Valle entero los
+sábados, los domingos, el 6 de enero y los festivos nacionales de fecha fija
+que no se pueden sustituir: 1 de enero, 1 de mayo, 15 de agosto, 12 de
+octubre, 1 de noviembre y 6, 8 y 25 de diciembre. Los autonómicos, los
+locales y los de fecha variable (Viernes Santo) son días con periodos. Por
+eso la integración no usa el calendario laboral: recibe un sensor binario
+que dice si hoy es día con periodos. Para mañana, otro igual o, si no se
+indica, la lista de arriba.
+
+## 3. Qué calcula
+
+Simula el día hora a hora, desde ahora hasta medianoche:
+
+- el sol previsto por horas (Solcast), menos un margen (15 % por defecto,
+  como en Termo Solar: la previsión se pasa más veces de las que se queda
+  corta, sobre todo los días malos);
+- el consumo previsto por horas (§4);
+- el sol que sobra carga la batería; lo que falta sale de ella hasta el SOC
+  mínimo del tramo del inversor y el resto, de la red;
+- parada, la batería pierde un poco cada hora (el consumo propio del
+  inversor).
+
+**SOC necesario:** el más bajo a las 08:00 con el que la simulación no
+importa en Punta. Una importación de hasta 0,05 kWh se da por nula: no se
+carga por migajas. Si ni con el 100 % se consigue, el más bajo a partir del
+cual cargar más ya no mejora. Nunca pasa del máximo del ayudante del
+objetivo.
+
+**Consigna:** el SOC necesario más lo que la batería perderá parada (o
+ganará con el sol de primera hora) desde ahora hasta las 08:00. Es lo que se
+escribe en el ayudante, porque lo que para la carga lo compara con el SOC
+del momento.
+
+Calcula también cuánto cabe cargar esa noche (la potencia que deja libre la
+casa, hora a hora, hasta las 08:00) y lo dice si no alcanza, y cuánto se
+importaría en Punta y en Llano con y sin carga.
+
+**La batería** se mueve con tres equivalencias entre kWh y puntos de SOC,
+distintas por las pérdidas: el sol que sube un punto, la red que sube un
+punto y lo que recibe la casa por cada punto que baja. A ellas se suma lo
+que pierde parada. Salen de la capacidad útil con rendimientos típicos: 98 %
+cargando con sol, 90 % desde la red, 94 % descargando y 50 W de consumo
+propio. En la casa del autor quedan muy cerca de las medidas, así que no se
+piden en el alta.
+
+## 4. Consumo previsto
+
+Se usa el **consumo total** de la casa, aprendido hora a hora (§6), con un
+perfil para los días con periodos y otro para los de Valle entero.
+
+El borrador proponía restar las cargas que solo funcionan con excedente
+(termo, depuradora, bomba de calor). Probado con datos reales salía peor:
+cargaba de menos, porque algunas de esas cargas también se llevan energía de
+la batería (el termo, cuando calienta con lo que haya). Con el total, los
+días de sol se prevé de más, pero esos días la batería ya llega sin cargar.
+
+**Prudencia.** La previsión de cada hora es la media más *prudencia*
+desviaciones típicas (1 por defecto). Las dos se llevan con media móvil de
+peso 0,2:
+
+    d = consumo − media
+    media ← media + 0,2·d
+    varianza ← 0,8·(varianza + 0,2·d²)
+
+El consumo de una casa varía mucho de un día a otro y, al llegar el frío,
+sube semana a semana: la media móvil va por detrás y se queda corta la mayoría de
+los días. El día que se queda muy corta es justo el que acaba importando en
+Punta.
+
+En las pruebas con seis semanas de datos reales, la Punta que se escapaba
+con la media sola era la de un único día, en el que la casa gastó más del
+doble de lo previsto. Con la media más una desviación, la previsión queda
+por encima de lo real casi todos los días y esa Punta desaparece. A cambio
+se carga más noches, y algún día de sol que sigue a uno malo se exporta algo
+más. Aun así, en esas semanas el ahorro total salió mayor.
+
+Probado y descartado con los mismos datos:
+
+- una reserva fija de puntos de SOC sobre el objetivo, que era lo que
+  proponía el borrador;
+- rebajar más la previsión solar;
+- subir el consumo un porcentaje fijo.
+
+Ninguno cubría ese día. Lo que lo cubre es prever por encima de la media en
+proporción a lo que varía cada hora, y eso es la desviación.
+
+Con prudencia 0 se usa la media; el ajuste llega hasta 3. Mientras no hay
+nada aprendido, se suponen 400 W en cada hora.
+
+## 5. Cómo actúa
+
+Con «Control» apagado (por defecto) solo calcula y explica. Aprende y guarda
+igual.
+
+Con «Control» encendido, cuando la decisión es cargar:
+
+1. Escribe la consigna en el ayudante del objetivo, dentro de su `min` y su
+   `max`.
+2. Después enciende el interruptor de la carga. En ese orden porque lo que
+   hay detrás suele mirar el objetivo al encenderse, y rechazar la carga si
+   el SOC ya llega.
+
+Y nada más:
+
+- **Nunca apaga nada.** Parar la carga al llegar, con sol o al acabar el
+  Valle es cosa de lo que haya detrás del interruptor. La integración no
+  escribe en el inversor. Así, si Home Assistant o la integración fallan a
+  media noche, la carga se para igual.
+- Si el interruptor se apaga antes de llegar (alguien lo para, o lo de
+  detrás rechaza la carga), lo vuelve a intentar pasados 5 minutos. Como
+  mucho tres veces por noche; a la tercera lo deja y avisa en el registro.
+- Con la carga en marcha, solo sube el objetivo si se queda corto, por
+  ejemplo si a media noche aprende el día anterior. Nunca lo baja.
+- Apagar «Control» no para una carga en marcha: la para lo de siempre.
+- El objetivo se queda en el ayudante como lo dejó; no se restaura.
+- Tras una orden espera 30 s a que cambien las entidades antes de mandar
+  otra.
+
+## 6. Lo que aprende y dónde lo guarda
+
+El consumo se aprende de las **estadísticas horarias del recorder**: la
+potencia media de una hora, en kW, es su energía en kWh. Así no hace falta
+medir nada mientras tanto, se aprende igual en simulación y, recién
+instalada, ya parte de un mes de historia.
+
+- Al darse de alta lee las cuatro últimas semanas en una sola consulta.
+- Después, cada madrugada a partir de las 00:01, el día anterior. Si aún
+  falta su última hora, lo reintenta cada 2 minutos hasta la 01:00 y luego
+  lo aprende con lo que haya. Si Home Assistant estuvo parado unos días,
+  aprende los que faltan.
+- Un día cuenta si tiene al menos 20 horas con dato. Va al perfil que dijo
+  el sensor de tarifa ese día; los que no vio (antes del alta, o con Home
+  Assistant parado) van por el calendario de la tarifa.
+- Si el recorder no tiene estadísticas del sensor, avisa una vez en el
+  registro.
+
+En `.storage/carga_valle` guarda:
+
+- los dos perfiles y hasta qué día ha aprendido;
+- lo que dijo el sensor de tarifa los últimos 40 días;
+- los últimos SOC mínimos conocidos, para seguir con ellos si sus entidades
+  dejan de estar disponibles;
+- la memoria de la noche: la consigna, si estaba cargando y a qué hora
+  llegó.
+
+Se escribe al minuto de cambiar algo, no en cada vuelta. El almacén de Home
+Assistant aplaza la escritura mientras le sigan llegando peticiones: pidiendo
+guardar cada minuto con un minuto de retraso, no escribiría hasta parar.
+
+Los encendidos de cada noche no se guardan. Tras un reinicio, la cuenta de
+tres vuelve a empezar.
+
+## 7. Entidades
+
+`entity_id` fijos, como en Termo Solar, para que paneles e historial no
+dependan de cómo se llame el dispositivo. No cambiarlos.
+
+| Entidad | Qué es |
+|---|---|
+| `sensor.carga_valle_estado` | esperando / cargará / cargando / cargada / no hace falta / día de Valle / sin datos |
+| `sensor.carga_valle_motivo` | la explicación, en una frase |
+| `binary_sensor.carga_valle_orden` | lo que manda (o mandaría) |
+| `sensor.carga_valle_objetivo` | SOC necesario a las 08:00; consigna y demás, en atributos |
+| `sensor.carga_valle_energia` | kWh de red que pide la carga |
+| `sensor.carga_valle_importacion_prevista` | Punta sin cargar; con carga y Llano, en atributos |
+| `sensor.carga_valle_consumo_casa` | consumo previsto de 08 a 24 h; los perfiles, en atributos |
+| `switch.carga_valle_control` | encendido: manda; apagado: simula |
+| `number.carga_valle_margen_prevision` | % que se le quita a la previsión solar |
+| `number.carga_valle_prudencia` | desviaciones que se suman al consumo medio |
+
+Los ajustes del día a día («Control», margen y prudencia) son entidades y se
+guardan en las opciones de la entrada sin recargar. Las entidades de origen,
+la capacidad de la batería y la potencia de la red se cambian en
+Configurar; eso recarga la entrada sin perder lo aprendido.
+
+## 8. Pendiente
+
+- Avisar con una notificación, no solo en el registro, cuando la carga no
+  arranca tras tres intentos.
+- Algunos atributos (SOC previstos, importaciones) cambian casi cada minuto
+  y el recorder guarda cada cambio. Si pesa, sacarlos del recorder o
+  redondearlos más.
+- Cubrir también el Llano: `plan.planear` ya lo admite (`cubrir`), pero no
+  hay ajuste para ello.
+- Solo la 2.0TD con el horario de la península y Baleares.

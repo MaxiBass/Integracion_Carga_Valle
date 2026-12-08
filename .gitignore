@@ -1,0 +1,5 @@
+# Datos reales de casa y notas de traspaso: NUNCA al repositorio (es público).
+privado/
+__pycache__/
+*.pyc
+.DS_Store
