@@ -7,9 +7,9 @@ para que ese día no se importe en Punta. Hermana de Termo Solar
 (`../Integracion_Termo_Solar`), con la misma forma: decisión pura con
 pruebas, simulación primero y un sensor que explica cada decisión.
 
-**Estado (12-dic-2026): instalada en Home Assistant la v0.1.0 (8-dic), con
-«Control» encendido desde el 9-dic. En el repo, la v0.2.0: decide con los
-precios qué periodos cubrir (docs/DECISIONES.md §3).** El análisis con datos reales y
+**Estado (12-dic-2026): instalada en Home Assistant la v0.2.0 (decide con
+los precios qué periodos cubrir, docs/DECISIONES.md §3), con los precios
+configurados y «Control» encendido desde el 9-dic.** El análisis con datos reales y
 lo que queda por hacer, en `privado/TRASPASO.md`.
 
 Es **público**, porque HACS no lee repos privados. Por eso:
