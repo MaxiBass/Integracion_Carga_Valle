@@ -27,6 +27,18 @@
       },
       "consumo_casa": {
         "default": "mdi:home-lightning-bolt-outline"
+      },
+      "soc_estimado": {
+        "default": "mdi:battery-unknown"
+      },
+      "margen_soc": {
+        "default": "mdi:plus-minus-variant"
+      },
+      "ultima_carga_completa": {
+        "default": "mdi:battery-check-outline"
+      },
+      "dias_sin_carga_completa": {
+        "default": "mdi:calendar-clock"
       }
     },
     "binary_sensor": {
@@ -34,6 +46,18 @@
         "default": "mdi:battery-outline",
         "state": {
           "on": "mdi:battery-charging"
+        }
+      },
+      "carga_correccion": {
+        "default": "mdi:battery-sync-outline",
+        "state": {
+          "on": "mdi:battery-sync"
+        }
+      },
+      "carga_sin_arrancar": {
+        "default": "mdi:battery-check-outline",
+        "state": {
+          "on": "mdi:battery-alert-variant-outline"
         }
       }
     },
@@ -51,6 +75,12 @@
       },
       "prudencia": {
         "default": "mdi:shield-half-full"
+      },
+      "dias_correccion": {
+        "default": "mdi:calendar-refresh"
+      },
+      "deriva_soc": {
+        "default": "mdi:chart-line-variant"
       }
     }
   }

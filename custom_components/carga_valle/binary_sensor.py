@@ -1,8 +1,13 @@
-"""«Orden de cargar»: lo que la integración manda (o mandaría) cargar desde
-la red.
+"""Sensores binarios.
 
-En simulación sirve para compararlo, en el historial, con lo que hace de
-verdad la carga de la batería.
+- «Orden de cargar»: lo que la integración manda (o mandaría) cargar desde la
+  red. En simulación sirve para compararlo, en el historial, con lo que hace
+  de verdad la carga de la batería.
+- «Carga de corrección»: la carga en marcha es para llenar la batería (con
+  «Control» encendido). La automatización de la casa no debe cortarla por SOC,
+  sino al llenarse (docs/DECISIONES.md §9).
+- «Carga sin arrancar»: la carga desde la red está encendida en Valle y la
+  batería no carga.
 """
 from __future__ import annotations
 
@@ -17,7 +22,7 @@ from .gestor import EntradaCarga
 async def async_setup_entry(
     hass: HomeAssistant, entry: EntradaCarga, async_add_entities: AddConfigEntryEntitiesCallback
 ) -> None:
-    async_add_entities([OrdenCargar(entry)])
+    async_add_entities([OrdenCargar(entry), CargaCorreccion(entry), CargaSinArrancar(entry)])
 
 
 class OrdenCargar(EntidadCarga, BinarySensorEntity):
@@ -37,3 +42,38 @@ class OrdenCargar(EntidadCarga, BinarySensorEntity):
             "consigna": self._gestor.decision.consigna,
             "simulacion": not self._gestor.control,
         }
+
+
+class CargaCorreccion(EntidadCarga, BinarySensorEntity):
+    def __init__(self, entry: EntradaCarga) -> None:
+        super().__init__(entry, "binary_sensor", "carga_correccion")
+
+    @property
+    def is_on(self) -> bool:
+        decision = self._gestor.decision
+        return self._gestor.control and decision.cargar and decision.correccion
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        decision = self._gestor.decision
+        return {
+            # Esta noche tocará (o, en simulación, tocaría).
+            "prevista": decision.correccion and not (self._gestor.control and decision.cargar),
+            "simulacion": not self._gestor.control,
+        }
+
+
+class CargaSinArrancar(EntidadCarga, BinarySensorEntity):
+    _attr_device_class = BinarySensorDeviceClass.PROBLEM
+
+    def __init__(self, entry: EntradaCarga) -> None:
+        super().__init__(entry, "binary_sensor", "carga_sin_arrancar")
+
+    @property
+    def is_on(self) -> bool:
+        return self._gestor.sin_arrancar
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        desde = self._gestor.sin_arrancar_desde
+        return {"desde": None if desde is None else desde.isoformat()}

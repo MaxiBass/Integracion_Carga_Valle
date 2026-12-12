@@ -34,15 +34,20 @@ Es **público**, porque HACS no lee repos privados. Por eso:
 ```
 custom_components/carga_valle/
   plan.py         la decisión (sin Home Assistant): simula_dia, objetivo,
-                  planear, decidir, Perfil (el consumo con prudencia) y
-                  a_cubrir (qué periodos compensa cubrir con los precios)
-  gestor.py       lee entradas, llama a plan, manda, aprende del recorder, disco
+                  planear, decidir, Perfil (el consumo con prudencia),
+                  a_cubrir (qué periodos compensa cubrir con los precios) y
+                  la deriva del SOC del BMS y las cargas de corrección (§9)
+  gestor.py       lee entradas, llama a plan, manda, aprende del recorder,
+                  disco; apunta las cargas completas y vigila que la carga
+                  arranque (avisa por notify)
   const.py        entidades de origen, ajustes y tiempos
   __init__.py     alta y baja de la entrada
-  sensor.py       estado, motivo, objetivo, energía, importación prevista, consumo
-  binary_sensor.py  «Orden de cargar»
+  sensor.py       estado, motivo, objetivo, energía, importación prevista,
+                  consumo, SOC estimado y su margen, última carga completa
+  binary_sensor.py  «Orden de cargar», «Carga de corrección», «Carga sin arrancar»
   switch.py       «Control» (apagado = simulación)
-  number.py       margen de la previsión solar y prudencia
+  number.py       margen de la previsión solar, prudencia, días entre cargas
+                  completas y deriva diaria del SOC
   entity.py       base de las entidades y dispositivo
   config_flow.py  alta y Configurar (entidades de origen, capacidad y potencia)
   diagnostics.py  diagnóstico descargable

@@ -31,6 +31,28 @@ CONF_PRECIOS = (CONF_PRECIO_VALLE, CONF_PRECIO_LLANO, CONF_PRECIO_PUNTA, CONF_PR
 # La instalación: capacidad útil de la batería (kWh) e importación máxima (kW).
 CONF_CAPACIDAD_BATERIA = "capacidad_bateria"
 CONF_POTENCIA_RED = "potencia_red"
+# La batería por dentro (opcionales; docs/DECISIONES.md §9): el voltaje de la
+# celda más alta, para saber cuándo se ha llenado de verdad, y la corriente,
+# para comprobar que la carga desde la red ha arrancado.
+CONF_CELDA_MAXIMA = "celda_maxima"
+CONF_CORRIENTE = "corriente_bateria"
+# Avisos: a quién (una entidad notify) y qué entidades enseñar en el aviso.
+CONF_AVISO = "aviso"
+CONF_AVISO_ENTIDADES = "aviso_entidades"
+# Un interruptor de la casa que, encendido, puede apagar la carga (p. ej. el
+# de apagarla según la previsión solar): solo se avisa.
+CONF_ANULA_CARGA = "anula_carga"
+# Números de la instalación (en el formulario, no son entidades).
+CONF_TENSION_LLENA = "tension_llena"
+CONF_CARGA_NEGATIVA = "carga_negativa"
+CONF_CORRIENTE_MINIMA = "corriente_minima"
+CONF_ESPERA_ARRANQUE = "espera_arranque"
+INSTALACION_POR_DEFECTO = {
+    CONF_TENSION_LLENA: 3.44,  # V: el JK pone el SOC al 100 % al llegar aquí
+    CONF_CARGA_NEGATIVA: False,  # la del JK es positiva cargando; la del Deye, negativa
+    CONF_CORRIENTE_MINIMA: 3.0,  # A
+    CONF_ESPERA_ARRANQUE: 5.0,  # minutos
+}
 
 # Las entidades que no pueden repetirse entre sí.
 PRINCIPALES = (
@@ -42,11 +64,14 @@ PRINCIPALES = (
     CONF_PREVISION_MANANA,
     CONF_OBJETIVO_CARGA,
     CONF_INTERRUPTOR_CARGA,
+    CONF_CELDA_MAXIMA,
+    CONF_CORRIENTE,
 )
-FUENTES = (*PRINCIPALES, *CONF_MINIMOS, CONF_MINIMO_VALLE, *CONF_PRECIOS)
+FUENTES = (*PRINCIPALES, *CONF_MINIMOS, CONF_MINIMO_VALLE, *CONF_PRECIOS, CONF_AVISO, CONF_ANULA_CARGA)
 
 # Si existen, el formulario de alta sale relleno con estas entidades (un
-# inversor Deye, Solcast y los ayudantes de la casa del autor).
+# inversor Deye con un JK-BMS, Solcast y los ayudantes de la casa del autor).
+# El destino de los avisos no: es de cada casa.
 SUGERIDAS = {
     CONF_SOC: "sensor.deye_battery_soc",
     CONF_CONSUMO: "sensor.deye_load_power",
@@ -59,7 +84,20 @@ SUGERIDAS = {
     **{clave: f"input_number.prog_{n}_soc" for n, clave in enumerate(CONF_MINIMOS, start=1)},
     CONF_MINIMO_VALLE: "input_number.soc_objetivo_fin_de_semana",
     **{clave: f"input_number.{clave}" for clave in CONF_PRECIOS},
+    CONF_CELDA_MAXIMA: "sensor.bms_1_bms_cell_voltage_max_value",
+    CONF_CORRIENTE: "sensor.bms_1_bms_courant_total",
+    CONF_ANULA_CARGA: "input_boolean.apagar_carga_de_grid_segun_prevision_solar",
 }
+# Las que salen en el aviso de que la carga no arranca, si existen.
+SUGERIDAS_AVISO = (
+    "switch.deye_grid_charge_enabled",
+    "switch.deye_use_timer",
+    "sensor.bms_1_bms_cell_voltage_min_value",
+    "sensor.deye_battery_charge_limit_current",
+    "sensor.deye_bms_alarm_bits",
+    "sensor.deye_bms_fault_bits",
+    "sensor.deye_fault",
+)
 
 # SOC mínimos mientras no se conozcan los de las entidades: en Valle la
 # batería no descarga; en el resto, hasta el 20 %.
@@ -71,19 +109,34 @@ MINIMO_VALLE_POR_DEFECTO = 100.0
 CONF_CONTROL = "control"
 CONF_MARGEN_PREVISION = "margen_prevision"
 CONF_PRUDENCIA = "prudencia"
+# Cada cuántos días hay que llenar la batería para que el BMS corrija su SOC,
+# y cuánto se desvía hacia arriba ese SOC cada día sin llenarse (puntos).
+CONF_DIAS_CORRECCION = "dias_correccion"
+CONF_DERIVA = "deriva_soc"
 
 AJUSTES_POR_DEFECTO = {
     # Apagado: solo calcula y enseña lo que haría (simulación).
     CONF_CONTROL: False,
     CONF_MARGEN_PREVISION: 15.0,
     CONF_PRUDENCIA: 1.0,
+    CONF_DIAS_CORRECCION: 3.0,
+    CONF_DERIVA: 2.5,
 }
 
 # (mínimo, máximo, paso, unidad) de los ajustes numéricos.
 NUMEROS = {
     CONF_MARGEN_PREVISION: (0.0, 60.0, 5.0, "%"),
     CONF_PRUDENCIA: (0.0, 3.0, 0.25, None),
+    CONF_DIAS_CORRECCION: (1.0, 14.0, 1.0, "d"),
+    CONF_DERIVA: (0.0, 10.0, 0.1, "%"),
 }
+# El margen del SOC estimado: esta parte de la deriva, arriba o abajo (la
+# deriva diaria sale de pocos días de datos).
+MARGEN_DERIVA = 0.5
+# Una carga completa: la celda más alta por encima de su umbral este rato.
+CONFIRMA_LLENA = timedelta(seconds=60)
+# Días de historial en los que buscar la última carga completa al arrancar.
+DIAS_BUSCA_LLENA = 30
 
 # La tarifa 2.0TD: el Valle acaba a las 08:00; se decide a las 00:05.
 HORA_DECISION = time(0, 5)

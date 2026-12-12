@@ -6,11 +6,12 @@ from dataclasses import dataclass
 from typing import Any
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorEntityDescription
-from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfEnergy
+from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfEnergy, UnitOfTime
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import plan
+from .const import CONF_DIAS_CORRECCION
 from .entity import EntidadCarga
 from .gestor import EntradaCarga, GestorCarga
 
@@ -82,6 +83,35 @@ SENSORES: tuple[DescripcionCarga, ...] = (
             "sol_previsto": g.decision.datos.get("sol_kwh"),
             "consumo_previsto": g.decision.datos.get("consumo_kwh"),
         },
+    ),
+    # El SOC real estimado: el del BMS menos lo que marca de más desde la
+    # última carga completa (docs/DECISIONES.md §9).
+    DescripcionCarga(
+        key="soc_estimado",
+        device_class=SensorDeviceClass.BATTERY,
+        native_unit_of_measurement=PERCENTAGE,
+        suggested_display_precision=0,
+        valor=lambda g: g.soc_estimado()["estimado"],
+        atributos=lambda g: {k: v for k, v in g.soc_estimado().items() if k != "estimado"},
+    ),
+    DescripcionCarga(
+        key="margen_soc",
+        native_unit_of_measurement=PERCENTAGE,
+        suggested_display_precision=0,
+        valor=lambda g: g.soc_estimado()["margen"],
+    ),
+    DescripcionCarga(
+        key="ultima_carga_completa",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        valor=lambda g: g.ultima_llena,
+    ),
+    DescripcionCarga(
+        key="dias_sin_carga_completa",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.DAYS,
+        suggested_display_precision=1,
+        valor=lambda g: None if (dias := g.estimacion()[0]) is None else round(dias, 2),
+        atributos=lambda g: {"dias_correccion": g.opcion(CONF_DIAS_CORRECCION)},
     ),
     DescripcionCarga(
         key="consumo_casa",

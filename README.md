@@ -34,6 +34,15 @@ Los días de Valle entero (sábados, domingos y festivos nacionales de fecha
 fija) no carga. De día enseña lo que hará esa noche con la previsión de ese
 momento.
 
+**El SOC del BMS no es de fiar del todo.** Si se le da el voltaje de la celda
+más alta, apunta cuándo se llena la batería de verdad y descuenta lo que el
+SOC del BMS se desvía cada día sin llenarse. Con eso decide en la escala real,
+y si hace demasiados días que no se llena (3 por defecto) y el sol no lo va a
+hacer, pide una **carga de corrección** hasta llenarla para que el BMS
+corrija su SOC. Si se le da la corriente de la batería, comprueba que la carga
+desde la red arranca de verdad y avisa si no. Detalles en
+[docs/DECISIONES.md](docs/DECISIONES.md) §9.
+
 ## El consumo previsto
 
 Lo aprende solo, hora a hora, de las estadísticas del recorder: al darse de
@@ -80,6 +89,14 @@ marcha.
 | `switch.carga_valle_control` | Encendido: manda. Apagado: simula |
 | `number.carga_valle_margen_prevision` | Cuánto se le quita a la previsión solar (15 %) |
 | `number.carga_valle_prudencia` | Desviaciones típicas que se suman al consumo medio (1) |
+| `sensor.carga_valle_soc_estimado` | SOC real estimado: el del BMS menos la deriva. En los atributos, el del BMS, la deriva y el margen |
+| `sensor.carga_valle_margen_soc` | ± del SOC estimado |
+| `sensor.carga_valle_ultima_carga_completa` | Cuándo se llenó la batería por última vez |
+| `sensor.carga_valle_dias_sin_carga_completa` | Días desde entonces |
+| `binary_sensor.carga_valle_carga_correccion` | La carga en marcha es de corrección: la automatización de la casa no debe cortarla por SOC, sino al llenarse |
+| `binary_sensor.carga_valle_carga_sin_arrancar` | La carga desde la red está encendida en Valle y la batería no carga |
+| `number.carga_valle_dias_correccion` | Días sin llenarse a partir de los que hay carga de corrección (3) |
+| `number.carga_valle_deriva_soc` | Puntos que el SOC del BMS se desvía cada día sin llenarse (2,5) |
 
 ## Qué necesita
 
@@ -113,6 +130,20 @@ Opcional:
 - Los **precios** en €/kWh de Valle, Llano y Punta (por ejemplo, ayudantes
   `input_number`) y, si se quiere, el de los excedentes (sin él, 0). Sin
   ellos, o si alguno no está disponible, cubre solo la Punta.
+- El **voltaje de la celda más alta** del BMS y el de batería llena (3,44 V
+  por defecto). Sin él no se estima la deriva ni hay cargas de corrección.
+- La **corriente de la batería** (positiva cargando, o marcar que es
+  negativa), la corriente mínima (3 A) y la espera (5 min): sin ella no se
+  comprueba que la carga arranque.
+- A quién **avisar** (una entidad notify, por ejemplo de Telegram) y qué
+  entidades copiar en el aviso. Siempre deja además una notificación en Home
+  Assistant.
+- Un **interruptor que puede apagar la carga** por su cuenta: si está
+  encendido cuando toca cargar, el motivo lo dice.
+
+Con cargas de corrección, la automatización que corta la carga tiene que
+mirar `binary_sensor.carga_valle_carga_correccion`: mientras esté encendido,
+no cortar por SOC y sí al llegar la celda más alta al voltaje de lleno.
 
 La batería se modela con rendimientos típicos de un inversor híbrido a
 partir de su capacidad: 98 % cargando con sol, 90 % desde la red, 94 %

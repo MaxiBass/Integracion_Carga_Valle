@@ -25,7 +25,16 @@
           "precio_valle": "Off-peak (Valle) price",
           "precio_llano": "Mid-peak (Llano) price",
           "precio_punta": "Peak (Punta) price",
-          "precio_excedentes": "Export price"
+          "precio_excedentes": "Export price",
+          "celda_maxima": "Highest cell voltage",
+          "tension_llena": "Full battery voltage",
+          "corriente_bateria": "Battery current",
+          "carga_negativa": "Current is negative while charging",
+          "corriente_minima": "Minimum charging current",
+          "espera_arranque": "Wait before reporting a stalled charge",
+          "aviso": "Who to notify",
+          "aviso_entidades": "Entities to show in the notification",
+          "anula_carga": "Switch that may turn the charge off"
         },
         "data_description": {
           "soc": "In %.",
@@ -48,7 +57,16 @@
           "precio_valle": "In €/kWh. With the prices it decides whether it pays to cover only the peak, also the mid-peak, or nothing. Without them (or if one is unavailable), only the peak.",
           "precio_llano": "In €/kWh.",
           "precio_punta": "In €/kWh.",
-          "precio_excedentes": "In €/kWh: what you are paid for exporting. Set 0 if the inverter does not export and curtails surplus solar. Without it, 0."
+          "precio_excedentes": "In €/kWh: what you are paid for exporting. Set 0 if the inverter does not export and curtails surplus solar. Without it, 0.",
+          "celda_maxima": "In V, from the BMS. When it reaches the full battery voltage for one minute, the battery is considered full and the BMS has corrected its SOC. Without it, the drift is not estimated and there are no correction charges.",
+          "tension_llena": "In V per cell: from here the BMS sets its SOC to 100 %. On a JK-BMS it is «Cell SOC100 voltage».",
+          "corriente_bateria": "In A, from the BMS or the inverter. Used to check that, with grid charging on during Valle, the battery really charges. Without it, nothing is checked.",
+          "carga_negativa": "Tick it if the current is negative while charging (Deye); the JK-BMS one is positive.",
+          "corriente_minima": "In A: below this the battery is not considered to be charging.",
+          "espera_arranque": "In minutes: with the charge on and no charging for this long, a notification is sent.",
+          "aviso": "A notify entity (for example, Telegram). A Home Assistant notification is always created as well.",
+          "aviso_entidades": "Their state is copied into the notification, to find out later why it was not charging (inverter switches, BMS alarms…).",
+          "anula_carga": "If it is on when a charge is due, the reason warns that it may turn the charge off (for example, the one that turns it off based on the solar forecast)."
         }
       }
     },
@@ -82,7 +100,16 @@
           "precio_valle": "Off-peak (Valle) price",
           "precio_llano": "Mid-peak (Llano) price",
           "precio_punta": "Peak (Punta) price",
-          "precio_excedentes": "Export price"
+          "precio_excedentes": "Export price",
+          "celda_maxima": "Highest cell voltage",
+          "tension_llena": "Full battery voltage",
+          "corriente_bateria": "Battery current",
+          "carga_negativa": "Current is negative while charging",
+          "corriente_minima": "Minimum charging current",
+          "espera_arranque": "Wait before reporting a stalled charge",
+          "aviso": "Who to notify",
+          "aviso_entidades": "Entities to show in the notification",
+          "anula_carga": "Switch that may turn the charge off"
         },
         "data_description": {
           "soc": "In %.",
@@ -105,7 +132,16 @@
           "precio_valle": "In €/kWh. With the prices it decides whether it pays to cover only the peak, also the mid-peak, or nothing. Without them (or if one is unavailable), only the peak.",
           "precio_llano": "In €/kWh.",
           "precio_punta": "In €/kWh.",
-          "precio_excedentes": "In €/kWh: what you are paid for exporting. Set 0 if the inverter does not export and curtails surplus solar. Without it, 0."
+          "precio_excedentes": "In €/kWh: what you are paid for exporting. Set 0 if the inverter does not export and curtails surplus solar. Without it, 0.",
+          "celda_maxima": "In V, from the BMS. When it reaches the full battery voltage for one minute, the battery is considered full and the BMS has corrected its SOC. Without it, the drift is not estimated and there are no correction charges.",
+          "tension_llena": "In V per cell: from here the BMS sets its SOC to 100 %. On a JK-BMS it is «Cell SOC100 voltage».",
+          "corriente_bateria": "In A, from the BMS or the inverter. Used to check that, with grid charging on during Valle, the battery really charges. Without it, nothing is checked.",
+          "carga_negativa": "Tick it if the current is negative while charging (Deye); the JK-BMS one is positive.",
+          "corriente_minima": "In A: below this the battery is not considered to be charging.",
+          "espera_arranque": "In minutes: with the charge on and no charging for this long, a notification is sent.",
+          "aviso": "A notify entity (for example, Telegram). A Home Assistant notification is always created as well.",
+          "aviso_entidades": "Their state is copied into the notification, to find out later why it was not charging (inverter switches, BMS alarms…).",
+          "anula_carga": "If it is on when a charge is due, the reason warns that it may turn the charge off (for example, the one that turns it off based on the solar forecast)."
         }
       }
     },
@@ -141,11 +177,29 @@
       },
       "consumo_casa": {
         "name": "Expected daytime house consumption"
+      },
+      "soc_estimado": {
+        "name": "Estimated SOC"
+      },
+      "margen_soc": {
+        "name": "Estimated SOC margin"
+      },
+      "ultima_carga_completa": {
+        "name": "Last full charge"
+      },
+      "dias_sin_carga_completa": {
+        "name": "Days without a full charge"
       }
     },
     "binary_sensor": {
       "orden": {
         "name": "Charge order"
+      },
+      "carga_correccion": {
+        "name": "Correction charge"
+      },
+      "carga_sin_arrancar": {
+        "name": "Charge not starting"
       }
     },
     "switch": {
@@ -159,6 +213,12 @@
       },
       "prudencia": {
         "name": "Consumption caution"
+      },
+      "dias_correccion": {
+        "name": "Days between full charges"
+      },
+      "deriva_soc": {
+        "name": "Daily SOC drift"
       }
     }
   }

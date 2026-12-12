@@ -11,6 +11,11 @@ apagado no toca nada: solo enseña lo que haría (simulación).
 De paso aprende el consumo de la casa hora a hora (docs/DECISIONES.md §6) de
 las estadísticas horarias del recorder: al darse de alta, las últimas cuatro
 semanas; después, cada madrugada, el día anterior.
+
+Y vigila la batería por dentro (docs/DECISIONES.md §9): apunta cuándo se
+llena de verdad (la celda más alta en su umbral), de ahí saca cuánto marca de
+más el SOC del BMS, y avisa si la carga desde la red está encendida en Valle
+pero la batería no carga.
 """
 from __future__ import annotations
 
@@ -19,6 +24,8 @@ from datetime import date, datetime, timedelta
 import json
 import logging
 from typing import Any
+
+import voluptuous as vol
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
@@ -41,9 +48,19 @@ from . import plan
 from .const import (
     AJUSTES_POR_DEFECTO,
     APRENDER_DESDE,
+    CONF_ANULA_CARGA,
+    CONF_AVISO,
+    CONF_AVISO_ENTIDADES,
     CONF_CAPACIDAD_BATERIA,
+    CONF_CARGA_NEGATIVA,
+    CONF_CELDA_MAXIMA,
     CONF_CONSUMO,
     CONF_CONTROL,
+    CONF_CORRIENTE,
+    CONF_CORRIENTE_MINIMA,
+    CONF_DERIVA,
+    CONF_DIAS_CORRECCION,
+    CONF_ESPERA_ARRANQUE,
     CONF_INTERRUPTOR_CARGA,
     CONF_MARGEN_PREVISION,
     CONF_MINIMO_VALLE,
@@ -60,6 +77,9 @@ from .const import (
     CONF_SOC,
     CONF_TARIFA_HOY,
     CONF_TARIFA_MANANA,
+    CONF_TENSION_LLENA,
+    CONFIRMA_LLENA,
+    DIAS_BUSCA_LLENA,
     DIAS_SEMILLA,
     DIAS_TARIFA_GUARDADOS,
     DOMAIN,
@@ -68,7 +88,9 @@ from .const import (
     FUENTES,
     HORA_DECISION,
     HORAS_MINIMAS,
+    INSTALACION_POR_DEFECTO,
     INTERVALO,
+    MARGEN_DERIVA,
     MARGEN_ORDEN,
     MAX_ENCENDIDOS,
     MINIMO_VALLE_POR_DEFECTO,
@@ -123,6 +145,34 @@ async def leer_consumo(
         if not isinstance(empieza, datetime):
             empieza = dt_util.utc_from_timestamp(float(empieza))
         horas[empieza] = max(float(media), 0.0)
+    return horas
+
+
+async def leer_maximos(
+    hass: HomeAssistant, entity_id: str, inicio: datetime, fin: datetime
+) -> dict[datetime, float] | None:
+    """El máximo de cada hora entre `inicio` y `fin`, por su inicio (UTC), de
+    las estadísticas horarias del recorder. None si no hay recorder.
+
+    Aparte para que las pruebas puedan dar los datos.
+    """
+    if "recorder" not in hass.config.components:
+        return None
+    from homeassistant.components.recorder.statistics import statistics_during_period
+    from homeassistant.helpers.recorder import get_instance
+
+    filas = await get_instance(hass).async_add_executor_job(
+        statistics_during_period, hass, inicio, fin, {entity_id}, "hour", None, {"max"}
+    )
+    horas: dict[datetime, float] = {}
+    for fila in filas.get(entity_id, []):
+        maximo = fila.get("max")
+        if maximo is None:
+            continue
+        empieza = fila["start"]
+        if not isinstance(empieza, datetime):
+            empieza = dt_util.utc_from_timestamp(float(empieza))
+        horas[empieza] = float(maximo)
     return horas
 
 
@@ -193,6 +243,20 @@ class GestorCarga:
         self._aprender_en: datetime | None = None
         self._aviso_aprender = False
         self._aviso_sin_datos = False
+        # La batería por dentro: cuándo se llenó por última vez (UTC) y desde
+        # cuándo está la celda más alta en su umbral.
+        self.ultima_llena: datetime | None = None
+        self._llena_desde: datetime | None = None
+        self._buscada_llena = False
+        # Vigilancia de la carga: cuándo se vio encendida, cuándo empezó a
+        # tocar que cargue, la última vez que se vio cargar y el aviso.
+        self._encendida_en: datetime | None = None
+        self._debe_desde: datetime | None = None
+        self._carga_vista: datetime | None = None
+        self.sin_arrancar = False
+        self.sin_arrancar_desde: datetime | None = None
+        self._avisado_en: datetime | None = None
+        self._aviso_anula = False
         # Lo último que se mandó guardar (en JSON), para pedirlo solo si cambia.
         self._foto_guardada: str | None = None
         self._quitar: list[Callable[[], None]] = []
@@ -217,6 +281,12 @@ class GestorCarga:
             self.minimos = [float(v) for v in minimos]
         if _porcentaje(datos.get("minimo_valle")):
             self.minimo_valle = float(datos["minimo_valle"])
+        try:
+            llena = datetime.fromisoformat(str(datos.get("ultima_llena")))
+        except ValueError:
+            llena = None
+        if llena is not None and llena.tzinfo is not None:
+            self.ultima_llena = dt_util.as_utc(llena)
 
     @callback
     def async_arrancar(self) -> None:
@@ -229,6 +299,9 @@ class GestorCarga:
             async_track_state_change_event(self.hass, vigiladas, self._al_cambiar),
             async_track_time_interval(self.hass, self._al_tocar, INTERVALO, name=f"{DOMAIN} decisión"),
         ]
+        # La celda y la corriente cambian cada pocos segundos: sin decidir.
+        if bateria := [eid for clave in (CONF_CELDA_MAXIMA, CONF_CORRIENTE) if (eid := self.opciones.get(clave))]:
+            self._quitar.append(async_track_state_change_event(self.hass, bateria, self._al_cambiar_bateria))
         self._quitar_parada = self.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, self._al_parar)
         self.async_actualizar()
 
@@ -266,6 +339,7 @@ class GestorCarga:
             "dias_tarifa": dict(self.dias_tarifa),
             "minimos": list(self.minimos),
             "minimo_valle": self.minimo_valle,
+            "ultima_llena": None if self.ultima_llena is None else self.ultima_llena.isoformat(),
         }
 
     # ── Ajustes ────────────────────────────────────────────────────────
@@ -299,6 +373,11 @@ class GestorCarga:
                 minimo, maximo = 0.0, 100.0
         return minimo, maximo
 
+    def instalacion(self, clave: str) -> Any:
+        """Un número de la instalación (del formulario), o su valor por defecto."""
+        valor = self.opciones.get(clave)
+        return INSTALACION_POR_DEFECTO[clave] if valor is None else valor
+
     def ajustes(self) -> plan.Ajustes:
         return plan.Ajustes(
             bateria=plan.Bateria.tipica(float(self.opciones.get(CONF_CAPACIDAD_BATERIA) or 10.0)),
@@ -307,6 +386,7 @@ class GestorCarga:
             hora_decision=HORA_DECISION,
             fin_valle=FIN_VALLE,
             soc_maximo=self.limites_objetivo()[1],
+            dias_correccion=float(self.opcion(CONF_DIAS_CORRECCION)),
         )
 
     # ── Lectura de las entradas ────────────────────────────────────────
@@ -389,6 +469,31 @@ class GestorCarga:
                 del self.dias_tarifa[viejo]
         self.dias_tarifa[clave] = con_periodos
 
+    def estimacion(self, ahora: datetime | None = None) -> tuple[float | None, float, float]:
+        """Días desde la última carga completa (None: no se sabe), puntos que
+        el SOC del BMS marca de más por eso y el margen de esa deriva."""
+        if self.ultima_llena is None:
+            return None, 0.0, 0.0
+        dias = max(((ahora or _ahora()) - self.ultima_llena).total_seconds() / 86400, 0.0)
+        deriva = dias * float(self.opcion(CONF_DERIVA))
+        return dias, deriva, deriva * MARGEN_DERIVA
+
+    def soc_estimado(self) -> dict[str, float | None]:
+        """El SOC real estimado (el del BMS menos la deriva), con su margen."""
+        soc = self._soc()
+        _dias, deriva, margen = self.estimacion()
+        if soc is None:
+            return {"estimado": None, "soc_bms": None, "deriva": round(deriva, 1), "margen": round(margen, 1)}
+        real = max(soc - deriva, 0.0)
+        return {
+            "estimado": round(real, 1),
+            "soc_bms": soc,
+            "deriva": round(deriva, 1),
+            "margen": round(margen, 1),
+            "minimo": round(max(real - margen, 0.0), 1),
+            "maximo": round(min(real + margen, soc), 1),
+        }
+
     def _leer(self, ahora: datetime) -> plan.Lectura:
         local = dt_util.as_local(ahora)
         hoy = local.date()
@@ -402,6 +507,7 @@ class GestorCarga:
         else:
             con_periodos_manana = plan.dia_con_periodos(manana)
         prudencia = float(self.opcion(CONF_PRUDENCIA))
+        dias, deriva, _margen = self.estimacion(ahora)
         return plan.Lectura(
             ahora=local,
             tramos=self._tramos(),
@@ -414,6 +520,8 @@ class GestorCarga:
             consumo_valle=self.perfiles[VALLE_ENTERO].prevision(prudencia),
             soc_minimo_valle=self._minimo_valle(),
             precios=self._precios(),
+            deriva=deriva,
+            dias_sin_llenar=dias,
         )
 
     # ── Ciclo ──────────────────────────────────────────────────────────
@@ -427,17 +535,186 @@ class GestorCarga:
         self.async_actualizar()
 
     @callback
+    def _al_cambiar_bateria(self, _event: Event) -> None:
+        """La celda o la corriente: solo la vigilancia, sin volver a decidir."""
+        antes = (self.ultima_llena, self.sin_arrancar)
+        ahora = _ahora()
+        self._vigilar_llena(ahora)
+        self._vigilar_carga(ahora)
+        if (self.ultima_llena, self.sin_arrancar) != antes:
+            self.async_actualizar()
+
+    @callback
     def async_actualizar(self) -> None:
         ahora = _ahora()
+        self._vigilar_llena(ahora)
+        self._quizas_buscar_llena()
         lectura = self._leer(ahora)
         self.decision = plan.decidir(lectura, self.ajustes(), self.memoria)
+        self._avisar_anula()
         if self.memoria.noche != self._noche_encendidos:
             self._noche_encendidos, self.encendidos, self._aviso_tope = self.memoria.noche, 0, False
         if self.control:
             self._mandar(ahora)
+        self._vigilar_carga(ahora)
         self._quizas_aprender(ahora)
         self._guardar()
         async_dispatcher_send(self.hass, senal_actualizado(self.entry.entry_id))
+
+    def _avisar_anula(self) -> None:
+        """Si el interruptor que puede apagar la carga está encendido cuando se
+        va a cargar, se dice en el motivo (y una vez en el registro)."""
+        if not self.opciones.get(CONF_ANULA_CARGA) or not self._binario(CONF_ANULA_CARGA):
+            self._aviso_anula = False
+            return
+        if not (self.decision.cargar or self.decision.estado == plan.CARGARA):
+            return
+        estado = self._estado(CONF_ANULA_CARGA)
+        nombre = estado.name if estado is not None else self.opciones[CONF_ANULA_CARGA]
+        self.decision.motivo += f" Ojo: «{nombre}» está encendido y puede apagar la carga."
+        if not self._aviso_anula:
+            self._aviso_anula = True
+            _LOGGER.warning("Carga Valle: «%s» está encendido y puede apagar la carga desde la red", nombre)
+
+    # ── La batería por dentro ──────────────────────────────────────────
+
+    def _vigilar_llena(self, ahora: datetime) -> None:
+        """Apunta una carga completa: la celda más alta en su umbral un rato."""
+        celda = self._numero(CONF_CELDA_MAXIMA)
+        if celda is None:
+            return  # sin dato no se sabe: se sigue contando desde el que había
+        if celda < float(self.instalacion(CONF_TENSION_LLENA)):
+            self._llena_desde = None
+            return
+        if self._llena_desde is None:
+            self._llena_desde = ahora
+        if ahora - self._llena_desde >= CONFIRMA_LLENA and (
+            self.ultima_llena is None or self.ultima_llena < self._llena_desde
+        ):  # se apunta cuando empezó a estar llena
+            self.ultima_llena = dt_util.as_utc(self._llena_desde)
+            _LOGGER.info("Carga Valle: batería llena (celda más alta a %.3f V)", celda)
+
+    def _quizas_buscar_llena(self) -> None:
+        """Sin carga completa apuntada, la última del historial (una vez)."""
+        if self._buscada_llena or self.ultima_llena is not None or not self.opciones.get(CONF_CELDA_MAXIMA):
+            return
+        self._buscada_llena = True
+        self.entry.async_create_background_task(
+            self.hass, self._async_buscar_llena(), f"{DOMAIN} última carga completa", eager_start=False
+        )
+
+    async def _async_buscar_llena(self) -> None:
+        fin = _ahora()
+        try:
+            horas = await leer_maximos(
+                self.hass, self.opciones[CONF_CELDA_MAXIMA], fin - timedelta(days=DIAS_BUSCA_LLENA), fin
+            )
+        except Exception as error:  # noqa: BLE001 - el recorder puede fallar de muchas formas
+            _LOGGER.warning("Carga Valle: no se ha podido buscar la última carga completa en el historial: %s", error)
+            return
+        umbral = float(self.instalacion(CONF_TENSION_LLENA))
+        llenas = [inicio for inicio, maximo in (horas or {}).items() if maximo >= umbral]
+        if llenas and self.ultima_llena is None:
+            # Se sabe la hora, no el minuto: el principio, por si acaso.
+            self.ultima_llena = dt_util.as_utc(max(llenas))
+            self.async_actualizar()
+
+    def _corriente(self) -> float | None:
+        """La corriente de la batería, positiva cargando."""
+        corriente = self._numero(CONF_CORRIENTE)
+        if corriente is None:
+            return None
+        return -corriente if self.opciones.get(CONF_CARGA_NEGATIVA) else corriente
+
+    def _debe_cargar(self, ahora: datetime) -> bool:
+        """Si, con la carga encendida, la batería tiene que estar cargando: es
+        Valle, falta bastante para el objetivo y no está llena."""
+        local = dt_util.as_local(ahora)
+        if local.hour >= FIN_VALLE and self._binario(CONF_TARIFA_HOY) is not False:
+            return False
+        soc, objetivo = self._soc(), self._numero(CONF_OBJETIVO_CARGA)
+        if soc is None or objetivo is None or objetivo - soc <= 3:
+            return False
+        celda = self._numero(CONF_CELDA_MAXIMA)
+        return celda is None or celda < float(self.instalacion(CONF_TENSION_LLENA))
+
+    def _vigilar_carga(self, ahora: datetime) -> None:
+        """Con la carga desde la red encendida y tocando cargar, la batería
+        tiene que cargar al cabo de la espera; si no, avisa (una vez cada 12 h)."""
+        corriente = self._corriente()
+        if corriente is not None and corriente >= float(self.instalacion(CONF_CORRIENTE_MINIMA)):
+            self._carga_vista = ahora
+        if not self._encendido() or not self.opciones.get(CONF_CORRIENTE):
+            self._encendida_en = self._debe_desde = None
+            self.sin_arrancar, self.sin_arrancar_desde = False, None
+            return
+        if self._encendida_en is None:
+            self._encendida_en = ahora
+        if not self._debe_cargar(ahora):
+            self._debe_desde = None
+            self.sin_arrancar, self.sin_arrancar_desde = False, None
+            return
+        if self._debe_desde is None:
+            self._debe_desde = ahora
+        desde = max(self._encendida_en, self._debe_desde, self._carga_vista or self._encendida_en)
+        espera = timedelta(minutes=float(self.instalacion(CONF_ESPERA_ARRANQUE)))
+        if ahora - desde < espera:
+            self.sin_arrancar, self.sin_arrancar_desde = False, None
+            return
+        if self.sin_arrancar:
+            return
+        self.sin_arrancar, self.sin_arrancar_desde = True, desde
+        parada = self._carga_vista is not None and self._carga_vista > self._encendida_en
+        if self._avisado_en is None or ahora - self._avisado_en >= timedelta(hours=12):
+            self._avisado_en = ahora
+            self.hass.async_create_task(self._async_avisar(corriente, parada), name=f"{DOMAIN} aviso")
+
+    def texto_aviso(self, corriente: float | None, parada: bool) -> tuple[str, str]:
+        """Título y mensaje del aviso de que la batería no carga."""
+        minutos = float(self.instalacion(CONF_ESPERA_ARRANQUE))
+        interruptor = self._estado(CONF_INTERRUPTOR_CARGA)
+        nombre = interruptor.name if interruptor is not None else self.opciones[CONF_INTERRUPTOR_CARGA]
+        if parada:
+            titulo = "Carga Valle: la carga desde la red se ha parado"
+            lineas = [f"«{nombre}» sigue encendido, pero la batería lleva {minutos:.0f} min sin cargar."]
+        else:
+            titulo = "Carga Valle: la carga desde la red no arranca"
+            lineas = [f"«{nombre}» lleva {minutos:.0f} min encendido y la batería no carga."]
+        def numero(valor: float | None, formato: str) -> str:
+            return "sin dato" if valor is None else format(valor, formato).replace(".", ",")
+
+        lineas.append(
+            f"Corriente: {numero(corriente, '.1f')} A; SOC del BMS: {numero(self._soc(), '.0f')} %; "
+            f"objetivo: {numero(self._numero(CONF_OBJETIVO_CARGA), '.0f')} %."
+        )
+        for entity_id in self.opciones.get(CONF_AVISO_ENTIDADES) or []:
+            estado = self.hass.states.get(entity_id)
+            if estado is not None:
+                unidad = estado.attributes.get("unit_of_measurement")
+                lineas.append(f"{estado.name}: {estado.state}{f' {unidad}' if unidad else ''}")
+        return titulo, "\n".join(lineas)
+
+    async def _async_avisar(self, corriente: float | None, parada: bool) -> None:
+        titulo, mensaje = self.texto_aviso(corriente, parada)
+        _LOGGER.warning("%s. %s", titulo, mensaje.replace("\n", " "))
+        llamadas: list[tuple[str, str, dict[str, Any]]] = [
+            (
+                "persistent_notification",
+                "create",
+                {"title": titulo, "message": mensaje, "notification_id": f"{DOMAIN}_sin_arrancar"},
+            )
+        ]
+        if destino := self.opciones.get(CONF_AVISO):
+            if self.hass.states.get(destino) is not None:
+                envio = {ATTR_ENTITY_ID: destino, "title": titulo, "message": mensaje}
+                llamadas.append(("notify", "send_message", envio))
+            else:  # un servicio notify.<nombre> de los de siempre
+                llamadas.append(("notify", destino.split(".", 1)[-1], {"title": titulo, "message": mensaje}))
+        for dominio, servicio, datos in llamadas:
+            try:
+                await self.hass.services.async_call(dominio, servicio, datos, blocking=True)
+            except (HomeAssistantError, vol.Invalid) as error:
+                _LOGGER.warning("Carga Valle: no se ha podido avisar por %s.%s: %s", dominio, servicio, error)
 
     def _mandar(self, ahora: datetime) -> None:
         """Si toca cargar: la consigna al ayudante y, si la carga está
@@ -616,6 +893,15 @@ class GestorCarga:
             "minimos": self.minimos,
             "minimo_valle": self.minimo_valle,
             "encendidos_esta_noche": self.encendidos,
+            "ultima_llena": None if self.ultima_llena is None else self.ultima_llena.isoformat(),
+            "estimacion": dict(zip(("dias", "deriva", "margen"), self.estimacion(), strict=True)),
+            "vigilancia": {
+                "sin_arrancar": self.sin_arrancar,
+                "sin_arrancar_desde": None if self.sin_arrancar_desde is None else self.sin_arrancar_desde.isoformat(),
+                "encendida_en": None if self._encendida_en is None else self._encendida_en.isoformat(),
+                "carga_vista": None if self._carga_vista is None else self._carga_vista.isoformat(),
+                "avisado_en": None if self._avisado_en is None else self._avisado_en.isoformat(),
+            },
             "fuentes": {
                 clave: (None if (estado := self._estado(clave)) is None else estado.state) for clave in FUENTES
             },

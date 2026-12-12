@@ -19,6 +19,7 @@ import asyncio
 from datetime import date, datetime, timedelta
 import json
 import logging
+import math
 import shutil
 import sys
 import tempfile
@@ -56,12 +57,17 @@ def _horas(valor: float, desde: int = 0, hasta: int = 24) -> list[float]:
     return [valor if desde <= h < hasta else 0.0 for h in range(24)]
 
 
-SENSORES = ("estado", "motivo", "objetivo", "energia", "importacion_prevista", "consumo_casa")
-NUMEROS = ("margen_prevision", "prudencia")
+SENSORES = (
+    "estado", "motivo", "objetivo", "energia", "importacion_prevista", "consumo_casa",
+    "soc_estimado", "margen_soc", "ultima_carga_completa", "dias_sin_carga_completa",
+)
+NUMEROS = ("margen_prevision", "prudencia", "dias_correccion", "deriva_soc")
+BINARIOS = ("orden", "carga_correccion", "carga_sin_arrancar")
 ENTIDADES = (
     [f"sensor.carga_valle_{k}" for k in SENSORES]
     + [f"number.carga_valle_{k}" for k in NUMEROS]
-    + ["binary_sensor.carga_valle_orden", "switch.carga_valle_control"]
+    + [f"binary_sensor.carga_valle_{k}" for k in BINARIOS]
+    + ["switch.carga_valle_control"]
 )
 
 
@@ -96,26 +102,27 @@ def test_ficheros() -> None:
     comprobar(es != en, "en.json no es una copia de es.json")
 
     iconos = json.loads((BASE / "icons.json").read_text("utf-8"))["entity"]
-    esperado = {"sensor": set(SENSORES), "number": set(NUMEROS), "binary_sensor": {"orden"}, "switch": {"control"}}
+    esperado = {"sensor": set(SENSORES), "number": set(NUMEROS), "binary_sensor": set(BINARIOS), "switch": {"control"}}
     comprobar(
         {d: set(v) for d, v in iconos.items()} == {d: set(v) for d, v in es["entity"].items()} == esperado,
         "cada entidad tiene nombre e icono",
     )
     from custom_components.carga_valle import plan
     from custom_components.carga_valle.const import (
-        AJUSTES_POR_DEFECTO, FUENTES, NUMEROS as LIMITES, SUGERIDAS,
+        AJUSTES_POR_DEFECTO, CONF_AVISO, FUENTES, INSTALACION_POR_DEFECTO, NUMEROS as LIMITES, SUGERIDAS,
     )
 
     comprobar(set(es["entity"]["sensor"]["estado"]["state"]) == set(plan.ESTADOS)
               == set(iconos["sensor"]["estado"]["state"]),
               "todos los estados del sensor «Estado» están traducidos y con icono")
     campos = set(es["config"]["step"]["user"]["data"])
-    comprobar(campos == set(FUENTES) | {"capacidad_bateria", "potencia_red"}
+    comprobar(campos == set(FUENTES) | set(INSTALACION_POR_DEFECTO) | {"capacidad_bateria", "potencia_red", "aviso_entidades"}
               == set(es["options"]["step"]["init"]["data"])
               == set(es["config"]["step"]["user"]["data_description"])
               == set(en["config"]["step"]["user"]["data_description"]),
               "el formulario tiene texto para cada campo, en el alta y en Configurar")
-    comprobar(set(SUGERIDAS) == set(FUENTES), "cada entidad de origen tiene su sugerencia")
+    comprobar(set(SUGERIDAS) == set(FUENTES) - {CONF_AVISO},
+              "cada entidad de origen tiene su sugerencia, salvo el destino de los avisos")
     comprobar(all(LIMITES[k][0] <= AJUSTES_POR_DEFECTO[k] <= LIMITES[k][1] for k in LIMITES),
               "los valores por defecto caben en los límites de sus entidades")
     comprobar(AJUSTES_POR_DEFECTO["control"] is False, "«Control» viene apagado: simulación")
@@ -367,6 +374,50 @@ def test_plan() -> None:
     d = decidir(lectura("20:00", soc=60.0, precios=plano_precio), a, Memoria())
     comprobar(d.estado == plan.NO_HACE_FALTA and "esta noche no se cargará" in d.motivo, "y de día lo avisa")
 
+    print("\nDeriva del SOC del BMS y carga de corrección")
+    reales = plan.tramos_reales(plan.tramos_2_0td([100, 30, 20, 50, 5, 30]), 8.0)
+    comprobar([t.soc_minimo for t in reales] == [100, 22, 12, 42, 0, 22],
+              "los mínimos del inversor, en la escala real: 8 puntos menos (sin bajar de 0); el 100 sigue en 100")
+    sin = decidir(lectura("00:05"), a, Memoria())
+    d = decidir(lectura("00:05", soc=50.0, deriva=10.0, dias_sin_llenar=1.0), a, Memoria())
+    comprobar(d.cargar and not d.correccion and d.datos["soc_estimado"] == 40.0 and d.consigna == sin.consigna
+              and "del BMS (unos 66 % reales; marca 10 puntos de más)" in d.motivo,
+              f"10 puntos de deriva, sola, no cambia la consigna en la escala del BMS (los mínimos del inversor "
+              f"también van en ella), pero lo explica: {d.motivo}")
+    d = decidir(lectura("00:05", soc=65.0, deriva=25.0, dias_sin_llenar=1.0), a, Memoria())
+    comprobar(d.cargar and d.consigna == sin.consigna + 5,
+              "con 25 la batería se vacía de verdad antes de que el BMS marque el mínimo de la Punta (20): "
+              "carga 5 puntos más")
+    d = decidir(lectura("00:05", deriva=0.0, dias_sin_llenar=0.1), a, Memoria())
+    comprobar(d.consigna == sin.consigna and "del BMS" not in d.motivo, "recién llena, como siempre")
+    m = Memoria()
+    d = decidir(lectura("00:02", deriva=6.25, dias_sin_llenar=2.5), a, m)
+    comprobar(d.estado == plan.ESPERANDO and not d.cargar and "corrección" in d.motivo,
+              "2,5 días sin llenarse a las 00:02: al acabar el día serán 3,5; espera a las 00:05 y lo anuncia")
+    d = decidir(lectura("00:05", deriva=6.25, dias_sin_llenar=2.5), a, m)
+    comprobar(d.estado == plan.CARGANDO and d.cargar and d.correccion and d.consigna == 100
+              and d.datos["correccion"] is True and d.motivo.startswith("Carga de corrección: 2 días sin llenarse"),
+              f"a las 00:05, sin sol que la llene, carga de corrección hasta el 100 %: {d.motivo}")
+    d = decidir(lectura("00:05", deriva=6.25, dias_sin_llenar=2.5, sol_hoy=_horas(4.0, 9, 16)), a, Memoria())
+    comprobar(not d.correccion, "si el sol de hoy la va a llenar, no hay carga de corrección")
+    d = decidir(lectura("00:05", deriva=6.25, dias_sin_llenar=1.5), a, Memoria())
+    comprobar(not d.correccion, "con 1,5 días (2,5 al acabar el día) aún no toca")
+    d = decidir(lectura("01:00", con_periodos_hoy=False, deriva=7.5, dias_sin_llenar=3.0), a, Memoria())
+    comprobar(d.cargar and d.correccion, "también en un día de Valle entero")
+    d = decidir(lectura("00:05", deriva=0.0, dias_sin_llenar=None), a, Memoria())
+    comprobar(not d.correccion and d.consigna == sin.consigna, "sin saber cuándo se llenó, nada de esto")
+    d = decidir(lectura("03:00", soc=100.0, deriva=0.0, dias_sin_llenar=0.01), a, m)
+    comprobar(d.estado == plan.CARGADA and not d.cargar and not d.correccion,
+              "en cuanto se llena, la carga de corrección se da por hecha")
+    d = decidir(lectura("00:05", soc=80.0, deriva=40.0, dias_sin_llenar=1.0), a, Memoria())
+    comprobar(d.cargar and d.correccion and d.consigna == 100 and "hasta llenarla" in d.motivo,
+              f"si lo que hace falta más la deriva pasa del 100 %, también hay que llenarla: {d.motivo}")
+    d = decidir(lectura("20:00", deriva=5.0, dias_sin_llenar=2.0), a, Memoria())
+    comprobar(d.estado == plan.CARGARA and d.correccion and not d.cargar and "corrección" in d.motivo,
+              "de día avisa de la carga de corrección de esta noche (mañana al acabar serán 3,2 días)")
+    d = decidir(lectura("20:00", deriva=2.5, dias_sin_llenar=1.0, con_periodos_manana=False), a, Memoria())
+    comprobar(d.estado == plan.DIA_VALLE and not d.correccion, "y con 2,2 días al acabar mañana, aún no")
+
 
 # ── Previsión de Solcast ─────────────────────────────────────────────
 
@@ -450,7 +501,13 @@ FUENTES = {
     **{f"minimo_{n}": f"input_number.prog_{n}_soc" for n in range(1, 7)},
     "minimo_valle": "input_number.soc_objetivo_fin_de_semana",
     **{f"precio_{p}": f"input_number.precio_{p}" for p in ("valle", "llano", "punta", "excedentes")},
+    "celda_maxima": "sensor.bms_1_bms_cell_voltage_max_value",
+    "corriente_bateria": "sensor.bms_1_bms_courant_total",
+    "anula_carga": "input_boolean.apagar_carga_de_grid_segun_prevision_solar",
+    "aviso": "notify.telegram_prueba",
 }
+# Lo que no se sugiere: el destino de los avisos.
+NO_SUGERIDAS = {"aviso"}
 # Tramos de ejemplo (inventados).
 MINIMOS = (100, 30, 20, 20, 20, 30)
 # Un día con medida solo hasta mediodía: no se aprende.
@@ -509,6 +566,22 @@ async def _recorrido(directorio: Path) -> None:
         return horas
 
     modulo_gestor.leer_consumo = _leer_consumo
+
+    # El máximo de la celda más alta en el historial, hora a hora (UTC).
+    maximos: dict[datetime, float] = {}
+
+    async def _leer_maximos(_hass, entity_id: str, inicio: datetime, fin: datetime):
+        return {t: v for t, v in maximos.items() if inicio <= t < fin}
+
+    modulo_gestor.leer_maximos = _leer_maximos
+
+    # Los avisos por notify, de mentira.
+    avisos_notify: list[dict] = []
+
+    async def _notify(llamada) -> None:
+        avisos_notify.append(dict(llamada.data))
+
+    hass.services.async_register("notify", "send_message", _notify)
 
     # Un interruptor y un ayudante de mentira: los servicios cambian su
     # estado y se apuntan.
@@ -579,14 +652,22 @@ async def _recorrido(directorio: Path) -> None:
         precios = {"valle": 0.09, "llano": 0.12, "punta": 0.21, "excedentes": 0.04}
         for periodo, precio in precios.items():
             fuente(f"precio_{periodo}", precio, unit_of_measurement="EUR/kWh")
+        fuente("celda_maxima", 3.30, unit_of_measurement="V")
+        fuente("corriente_bateria", 20.0, unit_of_measurement="A")
+        fuente("anula_carga", "off", friendly_name="Apagar la carga según la previsión")
+        fuente("aviso", "unknown")
+        hass.states.async_set("switch.deye_grid_charge_enabled", "on", {"friendly_name": "Carga de red del inversor"})
         await hass.async_block_till_done()
 
         print("\n  · alta por el formulario")
         flujo = await hass.config_entries.flow.async_init(DOMINIO, context={"source": "user"})
         sugeridos = {str(k): (k.description or {}).get("suggested_value") for k in flujo["data_schema"].schema}
-        comprobar(all(sugeridos.get(k) == v for k, v in FUENTES.items()),
-                  "el formulario sale relleno con las entidades de casa que existen")
-        datos = {**FUENTES, "capacidad_bateria": 10.0, "potencia_red": 4.0}
+        comprobar(all(sugeridos.get(k) == v for k, v in FUENTES.items() if k not in NO_SUGERIDAS)
+                  and sugeridos.get("aviso") is None
+                  and sugeridos.get("aviso_entidades") == ["switch.deye_grid_charge_enabled"],
+                  "el formulario sale relleno con las entidades de casa que existen (no el destino de los avisos)")
+        datos = {**FUENTES, "capacidad_bateria": 10.0, "potencia_red": 4.0,
+                 "aviso_entidades": ["switch.deye_grid_charge_enabled"]}
         r = await hass.config_entries.flow.async_configure(
             flujo["flow_id"], {**datos, "prevision_manana": FUENTES["prevision_hoy"]}
         )
@@ -782,6 +863,19 @@ async def _recorrido(directorio: Path) -> None:
         sugeridos = {str(k): (k.description or {}).get("suggested_value") for k in flujo["data_schema"].schema}
         comprobar(all(sugeridos.get(k) == FUENTES[k] for k in claves_precio),
                   "en una entrada sin precios, Configurar los sale sugeridos")
+        flujo_viejo = await hass.config_entries.options.async_init(entrada.entry_id)  # (se abandona)
+        hass.config_entries.options.async_abort(flujo_viejo["flow_id"])
+        hass.config_entries.async_update_entry(
+            entrada,
+            options={k: v for k, v in entrada.options.items()
+                     if k not in ("celda_maxima", "corriente_bateria", "tension_llena", "aviso_entidades")},
+        )
+        flujo_viejo = await hass.config_entries.options.async_init(entrada.entry_id)
+        sugeridos = {str(k): (k.description or {}).get("suggested_value") for k in flujo_viejo["data_schema"].schema}
+        comprobar(sugeridos.get("celda_maxima") == FUENTES["celda_maxima"]
+                  and sugeridos.get("corriente_bateria") == FUENTES["corriente_bateria"],
+                  "en una entrada de antes de vigilar la batería, Configurar sugiere la celda y la corriente")
+        hass.config_entries.options.async_abort(flujo_viejo["flow_id"])
         nuevas = {k: v for k, v in datos.items() if k != "tarifa_manana"}
         r = await hass.config_entries.options.async_configure(flujo["flow_id"], nuevas)
         await hass.async_block_till_done(wait_background_tasks=True)
@@ -814,16 +908,113 @@ async def _recorrido(directorio: Path) -> None:
                   and gestor().aprendido_hasta == "2026-12-03",
                   "avisa una vez en el registro y sigue intentándolo cada 2 minutos hasta la 01:00")
 
+        print("\n  · la batería por dentro: última carga completa y deriva")
+        llena_historial = datetime(2026, 12, 2, 12, tzinfo=ZoneInfo("UTC"))
+        maximos.update({llena_historial: 3.47, llena_historial + timedelta(hours=20): 3.43,
+                        datetime(2026, 11, 20, 12, tzinfo=ZoneInfo("UTC")): 3.50})
+        soc(60)
+        await hass.config_entries.async_reload(entrada.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        entrada = hass.config_entries.async_entries(DOMINIO)[0]
+        dias = (reloj.t - llena_historial).total_seconds() / 86400
+        comprobar(gestor().ultima_llena == llena_historial
+                  and estado("sensor.carga_valle_ultima_carga_completa").state == llena_historial.isoformat()
+                  and casi(float(estado("sensor.carga_valle_dias_sin_carga_completa").state), dias, 0.01),
+                  f"sin carga completa apuntada, saca la última del historial (la celda pasó de 3,44 V): "
+                  f"hace {dias:.2f} días")
+        estimado = estado("sensor.carga_valle_soc_estimado")
+        comprobar(casi(float(estimado.state), 60 - 2.5 * dias, 0.06) and estimado.attributes["soc_bms"] == 60
+                  and casi(float(estado("sensor.carga_valle_margen_soc").state), 1.25 * dias, 0.06)
+                  and estimado.attributes["minimo"] < float(estimado.state) < estimado.attributes["maximo"] <= 60,
+                  "SOC estimado: el del BMS menos 2,5 puntos por día, con un margen de la mitad")
+        fuente("celda_maxima", 3.45, unit_of_measurement="V")
+        await hass.async_block_till_done()
+        llena = reloj.t
+        await avanzar(1)
+        comprobar(gestor().ultima_llena == llena and estado("sensor.carga_valle_dias_sin_carga_completa").state == "0.0"
+                  and estado("sensor.carga_valle_soc_estimado").state == "60.0",
+                  "la celda más alta un minuto en 3,45 V: llena; la deriva vuelve a 0")
+        fuente("celda_maxima", 3.32, unit_of_measurement="V")
+        await avanzar(1)
+
+        print("\n  · carga de corrección y comprobación de que carga")
+        solcast(date(2026, 12, 7), 0.1, 0.1)
+        await a_las("20:00", "2026-12-07")
+        await hass.services.async_call("switch", "turn_on", {"entity_id": "switch.carga_valle_control"}, blocking=True)
+        await hass.async_block_till_done()
+        CORRECCION, SIN_ARRANCAR = "binary_sensor.carga_valle_carga_correccion", "binary_sensor.carga_valle_carga_sin_arrancar"
+        comprobar(estado(ESTADO).state == "cargara" and "corrección" in estado(MOTIVO).state
+                  and estado(CORRECCION).state == "off" and estado(CORRECCION).attributes["prevista"] is True,
+                  f"de día avisa de que esta noche toca: {estado(MOTIVO).state}")
+        fuente("anula_carga", "on", friendly_name="Apagar la carga según la previsión")
+        await avanzar(1)
+        comprobar("Ojo: «Apagar la carga según la previsión» está encendido" in estado(ESTADO).attributes["motivo"],
+                  "si el interruptor que puede apagar la carga está encendido, lo dice")
+        fuente("anula_carga", "off", friendly_name="Apagar la carga según la previsión")
+        fuente("corriente_bateria", -0.5, unit_of_measurement="A")
+        solcast(date(2026, 12, 8), 0.1, 0.1)
+        n = len(ordenes)
+        await a_las("00:04", "2026-12-08")
+        await avanzar(1)
+        comprobar(estado(ESTADO).state == "cargando" and estado(CORRECCION).state == "on"
+                  and ordenes[n:] == [("set_value", OBJETIVO, 100.0), ("turn_on", INTERRUPTOR, None)],
+                  f"a las 00:05 de tres días después: objetivo 100 % y carga encendida: {estado(MOTIVO).state}")
+        await avanzar(4)
+        comprobar(estado(SIN_ARRANCAR).state == "off" and avisos_notify == [],
+                  "a los 4 minutos sin cargar aún no avisa")
+        await avanzar(1)
+        comprobar(estado(SIN_ARRANCAR).state == "on" and len(avisos_notify) == 1
+                  and avisos_notify[0]["entity_id"] == "notify.telegram_prueba"
+                  and "no arranca" in avisos_notify[0]["title"]
+                  and "-0,5 A" in avisos_notify[0]["message"] and "SOC del BMS: 60 %" in avisos_notify[0]["message"]
+                  and "Carga de red del inversor: on" in avisos_notify[0]["message"],
+                  "a los 5 minutos avisa por notify, con la corriente, el SOC y las entidades elegidas")
+        fuente("corriente_bateria", 25.0, unit_of_measurement="A")
+        await avanzar(1)
+        comprobar(estado(SIN_ARRANCAR).state == "off", "en cuanto carga, se quita el problema")
+        fuente("corriente_bateria", 0.0, unit_of_measurement="A")
+        await avanzar(6)
+        comprobar(estado(SIN_ARRANCAR).state == "on" and len(avisos_notify) == 1,
+                  "si se para a medias vuelve el problema, pero no repite el aviso esa noche")
+        fuente("corriente_bateria", 25.0, unit_of_measurement="A")
+        soc(97)
+        fuente("celda_maxima", 3.46, unit_of_measurement="V")
+        await avanzar(2)
+        comprobar(estado(ESTADO).state == "cargada" and estado(CORRECCION).state == "off"
+                  and estado(SIN_ARRANCAR).state == "off" and estado("sensor.carga_valle_dias_sin_carga_completa").state == "0.0",
+                  "al llenarse, la carga de corrección se da por hecha")
+        fuente("celda_maxima", 3.32, unit_of_measurement="V")
+        fuente("interruptor_carga", "off")
+        await hass.async_block_till_done()
+
+        print("\n  · la consigna, en la escala del BMS")
+        soc(40)
+        fuente("corriente_bateria", 20.0, unit_of_measurement="A")
+        solcast(date(2026, 12, 9), 0.1, 0.1)
+        await a_las("00:05", "2026-12-09")
+        d = gestor().decision
+        comprobar(d.cargar and not d.correccion and casi(d.datos["deriva"], 2.5 * d.datos["dias_sin_llenar"], 0.06)
+                  and "del BMS (unos" in d.motivo and ordenes[-1] == ("turn_on", INTERRUPTOR, None),
+                  f"un día después: simula con el SOC estimado y escribe la consigna en la del BMS: {d.motivo}")
+        g2 = gestor()
+        g2.opciones["carga_negativa"] = True
+        fuente("corriente_bateria", -20.0, unit_of_measurement="A")
+        comprobar(g2._corriente() == 20.0, "con «la corriente es negativa al cargar», se le da la vuelta")
+        g2.opciones["carga_negativa"] = False
+        await hass.services.async_call("switch", "turn_off", {"entity_id": "switch.carga_valle_control"}, blocking=True)
+
         ultimo = gestor()
         comprobar(await hass.config_entries.async_unload(entrada.entry_id), "la entrada se descarga")
         guardado = json.loads((directorio / ".storage" / DOMINIO).read_text("utf-8"))["data"]
-        comprobar(guardado["aprendido_hasta"] == "2026-12-03"
+        comprobar(guardado["aprendido_hasta"] == ultimo.aprendido_hasta
                   and guardado["perfiles"]["laborable"] == ultimo.perfiles["laborable"].a_dict()
-                  and guardado["dias_tarifa"]["2026-11-25"] is True and guardado["minimos"] == list(MINIMOS),
-                  "al descargar deja en disco lo aprendido y los últimos SOC mínimos")
+                  and guardado["dias_tarifa"]["2026-11-25"] is True and guardado["minimos"] == list(MINIMOS)
+                  and guardado["ultima_llena"] == ultimo.ultima_llena.isoformat(),
+                  "al descargar deja en disco lo aprendido, los últimos SOC mínimos y la última carga completa")
         propios = [m for m in registros.mensajes
                    if DOMINIO in m and "not been tested" not in m and "ya no se vuelve a encender" not in m
-                   and "no tiene estadísticas horarias" not in m]
+                   and "no tiene estadísticas horarias" not in m
+                   and "no arranca" not in m and "se ha parado" not in m and "puede apagar la carga" not in m]
         comprobar(not propios, f"sin otros avisos ni errores de la integración en el log {propios[:3]}")
     finally:
         await hass.async_stop(force=True)

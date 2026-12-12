@@ -20,6 +20,13 @@ ya llega, no se carga.
   prudencia: la media más unas desviaciones (docs/DECISIONES.md §4).
 - `a_cubrir` mira con los precios en qué periodos compensa no importar:
   la Punta, también el Llano o ninguno (docs/DECISIONES.md §3).
+
+El SOC que llega es el del BMS, que con los días se desvía hacia arriba y
+solo se corrige al llenarse la batería (docs/DECISIONES.md §9). `decidir`
+simula con el SOC estimado (el leído menos la deriva), escribe la consigna en
+la escala del BMS, que es con la que la casa corta la carga, y pide una carga
+de corrección hasta llenarla si hace demasiados días que no se llena y el sol
+no lo va a hacer.
 """
 from __future__ import annotations
 
@@ -59,6 +66,8 @@ ESTADOS = (ESPERANDO, CARGARA, CARGANDO, CARGADA, NO_HACE_FALTA, DIA_VALLE, SIN_
 
 # Importación que se da por nula (kWh): no se carga por migajas.
 TOLERANCIA = 0.05
+# SOC simulado a partir del cual se da la batería por llena (con el sol).
+LLENA = 99.0
 # Puntos que tienen que faltar para empezar a cargar (una carga ya acabada no
 # se repite porque la batería pierda un poco parada).
 HISTERESIS = 1.0
@@ -124,6 +133,15 @@ def tramos_2_0td(minimos: Sequence[float]) -> tuple[Tramo, ...]:
 def dia_de_valle(soc_minimo: float = 100.0) -> tuple[Tramo, ...]:
     """Un día de Valle las 24 horas (sábado, domingo o festivo de tarifa)."""
     return (Tramo(0, VALLE, soc_minimo),)
+
+
+def tramos_reales(tramos: Sequence[Tramo], deriva: float) -> tuple[Tramo, ...]:
+    """Los tramos con el SOC mínimo en la escala real: el inversor para de
+    descargar cuando el BMS marca el mínimo, y el BMS marca `deriva` puntos de
+    más. Un mínimo de 100 (no descargar) se queda en 100."""
+    return tuple(
+        t if t.soc_minimo >= 100 else Tramo(t.inicio, t.periodo, max(t.soc_minimo - deriva, 0.0)) for t in tramos
+    )
 
 
 def por_horas(tramos: Sequence[Tramo]) -> list[Tramo]:
@@ -456,6 +474,8 @@ class Ajustes:
     hora_decision: time = time(0, 5)
     fin_valle: int = 8
     soc_maximo: float = 100.0  # lo más que deja mandar el ayudante
+    # Días sin llenarse a partir de los cuales se pide una carga de corrección.
+    dias_correccion: float = 3.0
 
 
 @dataclass
@@ -480,6 +500,10 @@ class Lectura:
     soc_minimo_valle: float = 100.0
     # Precios de la tarifa; sin ellos se cubre solo la Punta.
     precios: Precios | None = None
+    # Puntos que el SOC leído marca de más (la deriva del BMS desde la última
+    # carga completa) y días desde esa carga (None: no se sabe).
+    deriva: float = 0.0
+    dias_sin_llenar: float | None = None
 
 
 @dataclass
@@ -517,6 +541,9 @@ class Decision:
     motivo: str
     consigna: int | None = None  # hasta qué SOC cargar
     datos: dict[str, Any] = field(default_factory=dict)
+    # La carga es (o será esta noche) para llenar la batería: la casa no debe
+    # cortarla por SOC, sino al llenarse.
+    correccion: bool = False
 
 
 def _pct(valor: float) -> str:
@@ -572,25 +599,74 @@ def decidir(lectura: Lectura, ajustes: Ajustes, memoria: Memoria) -> Decision:
     decide = ajustes.hora_decision.hour + ajustes.hora_decision.minute / 60
     cubrir = a_cubrir(lectura.precios, ajustes.bateria)
     en = _en(cubrir) if cubrir else ""
+    # La escala real: lo leído menos lo que el BMS marca de más.
+    leido = lectura.soc
+    soc_real = None if leido is None else max(leido - max(lectura.deriva, 0.0), 0.0)
+    deriva = 0.0 if leido is None or soc_real is None else leido - soc_real
+    tramos = tramos_reales(lectura.tramos, max(lectura.deriva, 0.0))
+    minimo_valle = tramos_reales(dia_de_valle(lectura.soc_minimo_valle), max(lectura.deriva, 0.0))
     datos: dict[str, Any] = {
         "cubre": list(cubrir),
         "precios": cuentas_precios(lectura.precios, ajustes.bateria),
+        "soc_estimado": None if soc_real is None else round(soc_real, 1),
+        "deriva": round(lectura.deriva, 1),
+        "dias_sin_llenar": None if lectura.dias_sin_llenar is None else round(lectura.dias_sin_llenar, 2),
+        "correccion": False,
     }
 
-    def resultado(estado: str, cargar: bool, motivo: str, consigna: int | None = None) -> Decision:
+    def resultado(
+        estado: str, cargar: bool, motivo: str, consigna: int | None = None, *, correccion: bool = False
+    ) -> Decision:
         if cargar:
             memoria.consigna, memoria.alcanzada = consigna, None
         elif memoria.cargando and estado == CARGADA:
             memoria.alcanzada = ahora.isoformat()
         memoria.cargando = cargar
-        return Decision(estado, cargar, motivo, consigna, datos)
+        datos["correccion"] = correccion
+        return Decision(estado, cargar, motivo, consigna, datos, correccion)
+
+    def del_dia(con_periodos: bool | None) -> tuple[tuple[Tramo, ...], list[float]]:
+        """Tramos (en la escala real) y consumo de un día."""
+        if con_periodos is False:
+            return minimo_valle, lectura.consumo_valle
+        return tramos, lectura.consumo
+
+    def toca_llenar(
+        dias_al_acabar: float,
+        soc: float | None,
+        sol: list[float] | None,
+        dia: tuple[tuple[Tramo, ...], list[float]],
+        desde: float,
+    ) -> bool:
+        """Si el día acabará con demasiados días sin llenarse y el sol (con el
+        margen) no la va a llenar desde `soc` a la hora `desde`."""
+        if lectura.dias_sin_llenar is None or dias_al_acabar < ajustes.dias_correccion:
+            return False
+        if soc is None or sol is None:
+            return True  # sin saberlo, mejor llenarla
+        tramos_dia, consumo_dia = dia
+        prudente = [v * (1 - ajustes.margen_prevision / 100) for v in sol]
+        return simula_dia(soc, consumo_dia, prudente, tramos_dia, ajustes.bateria, desde=desde).soc_max < LLENA
+
+    def sin_llenar() -> str:
+        """«4 días sin llenarse»."""
+        if lectura.dias_sin_llenar is None:
+            return "sin saber cuándo se llenó por última vez"
+        dias = round(lectura.dias_sin_llenar)
+        return f"{dias} {'día' if dias == 1 else 'días'} sin llenarse"
+
+    def en_bms(consigna: int) -> str:
+        """«del BMS (unos 72 % reales)» cuando hay deriva."""
+        if deriva < 0.5:
+            return ""
+        return f" del BMS (unos {_pct(consigna - deriva)} reales; marca {deriva:.0f} puntos de más)"
 
     def plan_de(soc: float, sol: list[float], desde: float) -> Plan:
         return planear(
             soc,
             lectura.consumo,
             sol,
-            lectura.tramos,
+            tramos,
             ajustes.bateria,
             potencia_red=ajustes.potencia_red,
             desde=desde,
@@ -605,6 +681,18 @@ def decidir(lectura: Lectura, ajustes: Ajustes, memoria: Memoria) -> Decision:
         hoy = ahora.date().isoformat()
         if memoria.noche != hoy:
             memoria.noche, memoria.cargando, memoria.consigna, memoria.alcanzada = hoy, False, None, None
+        dias_al_acabar = max(lectura.dias_sin_llenar or 0.0, 0.0) + (24 - hora) / 24
+        if toca_llenar(dias_al_acabar, soc_real, lectura.sol_hoy, del_dia(lectura.con_periodos_hoy), hora):
+            tope = math.floor(ajustes.soc_maximo)
+            if hora < decide:
+                return resultado(
+                    ESPERANDO, False, f"Se decide a las {ajustes.hora_decision:%H:%M}: toca carga de corrección."
+                )
+            motivo = (
+                f"Carga de corrección: {sin_llenar()} y el sol de hoy no la llenará. Se carga desde la red "
+                f"hasta llenarla, sin cortar por SOC, para que el BMS corrija su SOC."
+            )
+            return resultado(CARGANDO, True, motivo, tope, correccion=True)
         if lectura.con_periodos_hoy is False:
             return resultado(DIA_VALLE, False, "Hoy es Valle todo el día: no se carga desde la red.")
         falta = None
@@ -623,23 +711,34 @@ def decidir(lectura: Lectura, ajustes: Ajustes, memoria: Memoria) -> Decision:
         if not cubrir:
             assert lectura.precios is not None
             return resultado(NO_HACE_FALTA, False, _no_compensa(lectura.precios, ajustes.bateria) + ".")
-        assert lectura.soc is not None and lectura.sol_hoy is not None
-        plan = plan_de(lectura.soc, lectura.sol_hoy, hora)
+        assert leido is not None and soc_real is not None and lectura.sol_hoy is not None
+        plan = plan_de(soc_real, lectura.sol_hoy, hora)
         datos.update(plan.resumen())
         # Lo necesario al fin del Valle más lo que la batería perderá (parada)
-        # o ganará (con el sol de primera hora) hasta entonces.
-        exacta = min(plan.meta + lectura.soc - plan.soc_sin_cargar, ajustes.soc_maximo)
+        # o ganará (con el sol de primera hora) hasta entonces, pasado a la
+        # escala del BMS: con ella corta la casa.
+        exacta = plan.meta + soc_real - plan.soc_sin_cargar + deriva
+        # Si con lo que marca de más no cabe en el ayudante, hay que llenarla
+        # (y que la casa no la corte por SOC, que llega al 100 % antes).
+        llenar = deriva >= 0.5 and exacta > ajustes.soc_maximo
+        exacta = min(exacta, ajustes.soc_maximo)
         consigna = min(math.ceil(exacta), math.floor(ajustes.soc_maximo))
         datos["consigna"] = consigna
         if hora < decide:
             return resultado(ESPERANDO, False, f"Se decide a las {ajustes.hora_decision:%H:%M}.")
         hace_falta = f"{a_las} hacen falta {_pct(plan.meta)} para no importar {en} ({_cuentas(plan, cubrir)})"
-        cargar = lectura.soc < (exacta if memoria.cargando else exacta - HISTERESIS)
+        cargar = llenar or leido < (exacta if memoria.cargando else exacta - HISTERESIS)
         if cargar:
-            motivo = f"Cargando desde la red hasta el {consigna} %: {hace_falta}."
+            if llenar:
+                motivo = (
+                    f"Cargando desde la red hasta llenarla: {hace_falta}, y el BMS marca {deriva:.0f} puntos "
+                    f"de más ({sin_llenar()})."
+                )
+            else:
+                motivo = f"Cargando desde la red hasta el {consigna} %{en_bms(consigna)}: {hace_falta}."
             if not plan.alcanza:
                 motivo += f" Esta noche solo cabe hasta el {_pct(plan.soc_posible)}."
-            return resultado(CARGANDO, True, motivo, consigna)
+            return resultado(CARGANDO, True, motivo, consigna, correccion=llenar)
         if memoria.cargando or memoria.alcanzada is not None:
             cuando = datetime.fromisoformat(memoria.alcanzada) if memoria.alcanzada else ahora
             return resultado(CARGADA, False, f"Cargada a las {cuando:%H:%M}: {hace_falta}.")
@@ -651,6 +750,20 @@ def decidir(lectura: Lectura, ajustes: Ajustes, memoria: Memoria) -> Decision:
         )
 
     # ── De día: lo que hará esta noche, con lo que se sabe ahora ──
+    # El SOC con el que se llegará a la madrugada: lo que queda de hoy.
+    soc_noche: float | None = None
+    if soc_real is not None:
+        tramos_hoy, consumo_hoy = del_dia(lectura.con_periodos_hoy)
+        sol_hoy = [v * (1 - ajustes.margen_prevision / 100) for v in (lectura.sol_hoy or [0.0] * 24)]
+        soc_noche = simula_dia(soc_real, consumo_hoy, sol_hoy, tramos_hoy, ajustes.bateria, desde=hora).soc
+        datos["soc_medianoche"] = round(soc_noche, 1)
+    dias_manana = max(lectura.dias_sin_llenar or 0.0, 0.0) + (24 - hora) / 24 + 1
+    if toca_llenar(dias_manana, soc_noche, lectura.sol_manana, del_dia(lectura.con_periodos_manana), decide):
+        motivo = (
+            f"Esta noche tocará carga de corrección: {sin_llenar()} y el sol de mañana no la llenará. "
+            f"Se cargará desde la red hasta llenarla para que el BMS corrija su SOC."
+        )
+        return resultado(CARGARA, False, motivo, correccion=True)
     if lectura.con_periodos_manana is False:
         return resultado(DIA_VALLE, False, "Mañana es Valle todo el día: esta noche no se cargará.")
     if not cubrir:
@@ -670,17 +783,9 @@ def decidir(lectura: Lectura, ajustes: Ajustes, memoria: Memoria) -> Decision:
             False,
             f"Se decide a las {ajustes.hora_decision:%H:%M}; ahora falta {' y '.join(falta_dia)}.",
         )
-    assert lectura.soc is not None and lectura.sol_manana is not None
-    # El SOC con el que se llegará a la madrugada: lo que queda de hoy.
-    if lectura.con_periodos_hoy is False:
-        tramos_hoy, consumo_hoy = dia_de_valle(lectura.soc_minimo_valle), lectura.consumo_valle
-    else:
-        tramos_hoy, consumo_hoy = lectura.tramos, lectura.consumo
-    sol_hoy = [v * (1 - ajustes.margen_prevision / 100) for v in (lectura.sol_hoy or [0.0] * 24)]
-    soc_noche = simula_dia(lectura.soc, consumo_hoy, sol_hoy, tramos_hoy, ajustes.bateria, desde=hora).soc
+    assert soc_noche is not None and lectura.sol_manana is not None
     plan = plan_de(soc_noche, lectura.sol_manana, decide)
     datos.update(plan.resumen())
-    datos["soc_medianoche"] = round(soc_noche, 1)
     if plan.objetivo is not None:
         motivo = (
             f"Esta noche cargará: mañana {a_las} harán falta {_pct(plan.meta)} para no importar {en} "

@@ -231,17 +231,91 @@ dependan de cómo se llame el dispositivo. No cambiarlos.
 | `switch.carga_valle_control` | encendido: manda; apagado: simula |
 | `number.carga_valle_margen_prevision` | % que se le quita a la previsión solar |
 | `number.carga_valle_prudencia` | desviaciones que se suman al consumo medio |
+| `sensor.carga_valle_soc_estimado` | SOC real estimado (§9); SOC del BMS, deriva y margen, en atributos |
+| `sensor.carga_valle_margen_soc` | ± del SOC estimado |
+| `sensor.carga_valle_ultima_carga_completa` | cuándo se llenó la batería por última vez |
+| `sensor.carga_valle_dias_sin_carga_completa` | días desde entonces |
+| `binary_sensor.carga_valle_carga_correccion` | la carga en marcha es para llenarla: no cortarla por SOC |
+| `binary_sensor.carga_valle_carga_sin_arrancar` | la carga está encendida en Valle y la batería no carga |
+| `number.carga_valle_dias_correccion` | días sin llenarse a partir de los que hay carga de corrección |
+| `number.carga_valle_deriva_soc` | puntos que el SOC del BMS se desvía cada día sin llenarse |
 
-Los ajustes del día a día («Control», margen y prudencia) son entidades y se
+Los ajustes del día a día («Control», margen, prudencia, días entre cargas
+completas y deriva) son entidades y se
 guardan en las opciones de la entrada sin recargar. Las entidades de origen,
 la capacidad de la batería y la potencia de la red se cambian en
 Configurar; eso recarga la entrada sin perder lo aprendido.
 
 ## 8. Pendiente
 
-- Avisar con una notificación, no solo en el registro, cuando la carga no
-  arranca tras tres intentos.
+- Avisar con una notificación, no solo en el registro, cuando el
+  interruptor se apaga tres veces antes de llegar. (Que la batería no cargue
+  con el interruptor encendido ya avisa: §9.)
+- La deriva crece también durante el día; se simula con la de la hora de
+  decidir.
 - Algunos atributos (SOC previstos, importaciones) cambian casi cada minuto
   y el recorder guarda cada cambio. Si pesa, sacarlos del recorder o
   redondearlos más.
 - Solo la 2.0TD con el horario de la península y Baleares.
+
+## 9. El SOC del BMS se desvía: cargas de corrección y vigilancia
+
+**El problema.** Un BMS que cuenta amperios (un JK-BMS, por ejemplo) puede
+contar de más siempre en el mismo sentido: su SOC se va desviando hacia arriba
+unos puntos cada día y solo se corrige al llenarse la batería (la celda más
+alta llega a su voltaje de lleno y el BMS pone el 100 %). Con varios días sin
+llenarse puede marcar un 10–15 % de más, y la batería se vacía de verdad
+mientras el BMS aún marca un 20 o un 30 %. No sirve calibrarlo contra la
+corriente del inversor (tampoco es fiable) ni corregir el SOC con un factor
+fijo.
+
+**La deriva.** Se apunta cuándo se llenó por última vez: la celda más alta
+(`celda_maxima`) un minuto en su umbral (`tension_llena`, 3,44 V por
+defecto). Al darse de alta, o si no hay ninguna apuntada, se busca la última
+en las estadísticas del recorder (30 días). La deriva es días desde entonces
+× `deriva_soc` (2,5 puntos por día por defecto) y el SOC estimado, el del BMS
+menos la deriva, con un margen de ± la mitad de la deriva (sale de pocos días
+de datos). No se usa el voltaje en reposo: en LFP la curva es plana entre el
+20 y el 90 %.
+
+**Qué cambia en la decisión.** Se simula en la escala real: el SOC estimado y
+los mínimos del inversor menos la deriva, porque el inversor para de
+descargar cuando el **BMS** marca el mínimo. La consigna se escribe en la
+escala del BMS (lo real más la deriva), que es con la que la casa corta la
+carga. Ojo: una deriva pareja, sola, no cambia la consigna en la escala del
+BMS, porque los mínimos también van en ella. Cambia en los dos extremos:
+
+- **Abajo**: si el 0 % real llega antes de que el BMS marque el mínimo del
+  tramo, ese tramo da menos energía de la que parece, y se carga más.
+- **Arriba**: si lo necesario más la deriva no cabe en el 100 % del BMS, hay
+  que llenarla, y la casa no debe cortar por SOC: el BMS llega al 100 % antes
+  de que esté llena. Se trata como una carga de corrección.
+
+**Carga de corrección.** Si al acabar el día habrán pasado `dias_correccion`
+días o más (3 por defecto) sin llenarse y la simulación con el sol de ese día
+(con el margen) no llega al 99 %, a las 00:05 se carga desde la red con la
+consigna al 100 % y `binary_sensor.carga_valle_carga_correccion` encendido
+(solo con «Control»). Sin mirar precios: es el coste de que el SOC sea de
+fiar. También los días de Valle entero. Si se llena (se detecta la carga
+completa), la deriva vuelve a 0 y se da por hecha. De día, el estado avisa si
+esa noche tocará. Si no se sabe cuándo se llenó por última vez, no hay
+cargas de corrección.
+
+**Cómo encaja con la casa.** La integración sigue sin apagar nada (§5). La
+automatización que corta la carga, mientras «Carga de corrección» esté
+encendido, no debe cortar por SOC (ni rechazar la carga porque el SOC ya
+llega) y sí cortarla cuando la celda más alta llegue al voltaje de lleno.
+Si hay un interruptor que puede apagar la carga por su cuenta (p. ej. según
+la previsión solar), `anula_carga` hace que el motivo lo diga.
+
+**Vigilancia de la carga.** Que el interruptor diga «encendido» no prueba que
+la batería cargue. Con la carga desde la red encendida, en Valle, con el SOC
+del BMS más de 3 puntos por debajo del objetivo y la batería sin llenar, si
+en `espera_arranque` minutos (5) la corriente (`corriente_bateria`, positiva
+cargando o con `carga_negativa`) no pasa de `corriente_minima` (3 A), se
+enciende `binary_sensor.carga_valle_carga_sin_arrancar` y se avisa: una
+notificación en Home Assistant y, si está configurado, la entidad notify de
+`aviso`, con la corriente, el SOC, el objetivo y el estado de las entidades
+de `aviso_entidades` (para saber después por qué). Lo mismo si deja de cargar
+a medias. Un aviso cada 12 horas como mucho. No reintenta: apagar y volver a
+encender sería apagar algo.
