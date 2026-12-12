@@ -333,6 +333,40 @@ def test_plan() -> None:
     d = decidir(lectura("23:00", soc=60.0, con_periodos_hoy=False), a, Memoria())
     comprobar(casi(d.datos["soc_medianoche"], 59.5), "un domingo la batería no baja por la noche (solo drenaje)")
 
+    print("\nPrecios: qué periodos cubrir")
+    from custom_components.carga_valle.plan import Precios, a_cubrir
+    # Con esta batería un kWh de Valle llega a la casa costando 0,125 / 0,08
+    # = 1,5625 veces su precio.
+    habitual = Precios(valle=0.06, llano=0.11, punta=0.22, excedentes=0.05)
+    comprobar(a_cubrir(None, bat) == ("punta",), "sin precios, solo la Punta (como siempre)")
+    cuentas = plan.cuentas_precios(habitual, bat)
+    comprobar(casi(cuentas["valle_en_casa"], 0.09375, 1e-4) and casi(cuentas["ahorro_punta"], 0.12625, 1e-4)
+              and casi(cuentas["ahorro_llano"], 0.01625, 1e-4) and casi(cuentas["perdida_si_sobra"], 0.03125, 1e-4),
+              "Valle a 0,06 llega a 0,094; gana 0,126 en Punta y 0,016 en Llano; sobrar cuesta 0,031")
+    comprobar(a_cubrir(habitual, bat) == ("punta",), "con precios habituales, solo la Punta")
+    sin_excedentes = Precios(valle=0.06, llano=0.11, punta=0.22)
+    comprobar(casi(plan.perdida_por_kwh(sin_excedentes, bat), 0.09375) and a_cubrir(sin_excedentes, bat) == ("punta",),
+              "sin cobrar excedentes sobrar cuesta todo el Valle, pero la Punta sigue compensando")
+    barato = Precios(valle=0.03, llano=0.11, punta=0.22, excedentes=0.05)
+    comprobar(a_cubrir(barato, bat) == ("llano", "punta"), "con el Valle muy barato, también el Llano")
+    plano_precio = Precios(valle=0.15, llano=0.15, punta=0.15, excedentes=0.05)
+    comprobar(a_cubrir(plano_precio, bat) == (), "con todo al mismo precio, nada")
+    d = decidir(lectura("00:05", precios=habitual), a, Memoria())
+    comprobar(d.cargar and d.consigna == 76 and d.datos["cubre"] == ["punta"] and "en Punta" in d.motivo
+              and casi(d.datos["precios"]["ahorro_punta"], 0.12625, 1e-4),
+              "con precios habituales decide como sin ellos, y enseña las cuentas")
+    d = decidir(lectura("00:05", precios=barato, tramos=plan.tramos_2_0td([100, 20, 20, 20, 20, 20])), a, Memoria())
+    sin = decidir(lectura("00:05", tramos=plan.tramos_2_0td([100, 20, 20, 20, 20, 20])), a, Memoria())
+    comprobar(d.cargar and d.consigna > sin.consigna and d.datos["cubre"] == ["llano", "punta"]
+              and "en Llano ni en Punta" in d.motivo,
+              f"cubriendo también el Llano pide más ({d.consigna} frente a {sin.consigna} %): {d.motivo}")
+    m = Memoria()
+    d = decidir(lectura("00:05", precios=plano_precio), a, m)
+    comprobar(d.estado == plan.NO_HACE_FALTA and not d.cargar and not m.cargando and "no compensa" in d.motivo
+              and "0,234 €/kWh" in d.motivo, f"si no compensa, no carga y lo explica: {d.motivo}")
+    d = decidir(lectura("20:00", soc=60.0, precios=plano_precio), a, Memoria())
+    comprobar(d.estado == plan.NO_HACE_FALTA and "esta noche no se cargará" in d.motivo, "y de día lo avisa")
+
 
 # ── Previsión de Solcast ─────────────────────────────────────────────
 
@@ -415,6 +449,7 @@ FUENTES = {
     "interruptor_carga": "input_boolean.cargar_de_grid",
     **{f"minimo_{n}": f"input_number.prog_{n}_soc" for n in range(1, 7)},
     "minimo_valle": "input_number.soc_objetivo_fin_de_semana",
+    **{f"precio_{p}": f"input_number.precio_{p}" for p in ("valle", "llano", "punta", "excedentes")},
 }
 # Tramos de ejemplo (inventados).
 MINIMOS = (100, 30, 20, 20, 20, 30)
@@ -540,6 +575,10 @@ async def _recorrido(directorio: Path) -> None:
         for n, minimo in enumerate(MINIMOS, start=1):
             fuente(f"minimo_{n}", float(minimo), unit_of_measurement="%")
         fuente("minimo_valle", 100.0, unit_of_measurement="%")
+        # Precios de ejemplo (inventados), en €/kWh.
+        precios = {"valle": 0.09, "llano": 0.12, "punta": 0.21, "excedentes": 0.04}
+        for periodo, precio in precios.items():
+            fuente(f"precio_{periodo}", precio, unit_of_measurement="EUR/kWh")
         await hass.async_block_till_done()
 
         print("\n  · alta por el formulario")
@@ -598,6 +637,24 @@ async def _recorrido(directorio: Path) -> None:
         comprobar(estado(ESTADO).state == "no_hace_falta" and estado(ORDEN).state == "off",
                   "si cambia la previsión a un día de sol: no hará falta")
         solcast(date(2026, 11, 25), 0.1, 0.1)
+        await avanzar(1)
+        comprobar(estado(ESTADO).attributes["cubre"] == ["punta"]
+                  and estado(ESTADO).attributes["precios"]["ahorro_llano"] < 0.03,
+                  "con los precios de ejemplo cubre solo la Punta, y enseña las cuentas")
+        for periodo in ("valle", "llano", "punta"):
+            fuente(f"precio_{periodo}", 0.15, unit_of_measurement="EUR/kWh")
+        await avanzar(1)
+        comprobar(estado(ESTADO).state == "no_hace_falta" and "no compensa" in estado(MOTIVO).state
+                  and estado(ESTADO).attributes["cubre"] == [],
+                  "si se cambia a una tarifa plana en los ayudantes, deja de cargar sin tocar nada más")
+        fuente("precio_punta", "unavailable")
+        await avanzar(1)
+        comprobar(estado(ESTADO).state == "cargara" and estado(ESTADO).attributes["cubre"] == ["punta"]
+                  and estado(ESTADO).attributes["precios"] is None,
+                  "si un precio no está disponible, vuelve a cubrir solo la Punta")
+        for periodo, precio in precios.items():
+            fuente(f"precio_{periodo}", precio, unit_of_measurement="EUR/kWh")
+        await avanzar(1)
 
         print("\n  · guarda en disco al cambiar algo, aunque decida sin parar")
         # El almacén aplaza la escritura mientras le lleguen peticiones: si se
@@ -716,7 +773,15 @@ async def _recorrido(directorio: Path) -> None:
                   "los ajustes se cambian desde sus entidades, sin recargar (prudencia 0: el consumo medio)")
         aprendido = g.perfiles["laborable"].a_dict()
         n = len(llamadas)
+        # Una entrada de antes de los precios: Configurar los sugiere.
+        claves_precio = {f"precio_{p}" for p in precios}
+        hass.config_entries.async_update_entry(
+            entrada, options={k: v for k, v in entrada.options.items() if k not in claves_precio}
+        )
         flujo = await hass.config_entries.options.async_init(entrada.entry_id)
+        sugeridos = {str(k): (k.description or {}).get("suggested_value") for k in flujo["data_schema"].schema}
+        comprobar(all(sugeridos.get(k) == FUENTES[k] for k in claves_precio),
+                  "en una entrada sin precios, Configurar los sale sugeridos")
         nuevas = {k: v for k, v in datos.items() if k != "tarifa_manana"}
         r = await hass.config_entries.options.async_configure(flujo["flow_id"], nuevas)
         await hass.async_block_till_done(wait_background_tasks=True)

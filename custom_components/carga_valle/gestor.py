@@ -50,6 +50,10 @@ from .const import (
     CONF_MINIMOS,
     CONF_OBJETIVO_CARGA,
     CONF_POTENCIA_RED,
+    CONF_PRECIO_EXCEDENTES,
+    CONF_PRECIO_LLANO,
+    CONF_PRECIO_PUNTA,
+    CONF_PRECIO_VALLE,
     CONF_PREVISION_HOY,
     CONF_PREVISION_MANANA,
     CONF_PRUDENCIA,
@@ -358,6 +362,26 @@ class GestorCarga:
                 return sol
         return None
 
+    def _precios(self) -> plan.Precios | None:
+        """Los precios de la tarifa (€/kWh). None si falta Valle, Llano o
+        Punta, o si alguna de sus entidades no da un precio: entonces se
+        cubre solo la Punta. Sin entidad de excedentes, se cobran a 0."""
+        valores: dict[str, float] = {}
+        for campo, clave in (
+            ("valle", CONF_PRECIO_VALLE),
+            ("llano", CONF_PRECIO_LLANO),
+            ("punta", CONF_PRECIO_PUNTA),
+            ("excedentes", CONF_PRECIO_EXCEDENTES),
+        ):
+            if not self.opciones.get(clave) and clave == CONF_PRECIO_EXCEDENTES:
+                valores[campo] = 0.0
+                continue
+            valor = self._numero(clave)
+            if valor is None or not 0 <= valor < 10:
+                return None
+            valores[campo] = valor
+        return plan.Precios(**valores)
+
     def _apuntar_dia(self, dia: date, con_periodos: bool) -> None:
         clave = dia.isoformat()
         if clave not in self.dias_tarifa:
@@ -389,6 +413,7 @@ class GestorCarga:
             consumo=self.perfiles[LABORABLE].prevision(prudencia),
             consumo_valle=self.perfiles[VALLE_ENTERO].prevision(prudencia),
             soc_minimo_valle=self._minimo_valle(),
+            precios=self._precios(),
         )
 
     # ── Ciclo ──────────────────────────────────────────────────────────

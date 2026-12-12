@@ -3,8 +3,9 @@ Home Assistant.
 
 Los días con periodos, al empezar el Valle de madrugada, se simula el día
 hora a hora con el sol y el consumo previstos y se busca el SOC más bajo al
-acabar el Valle con el que la simulación no importa en Punta
-(docs/DECISIONES.md §3). Si la batería ya llega, no se carga.
+acabar el Valle con el que la simulación no importa en Punta (o, si los
+precios lo piden, tampoco en Llano; docs/DECISIONES.md §3). Si la batería
+ya llega, no se carga.
 
 - `simula_dia` es el modelo: el sol que sobra carga la batería; lo que falta
   sale de ella hasta el SOC mínimo del tramo del inversor y el resto, de la
@@ -17,6 +18,8 @@ acabar el Valle con el que la simulación no importa en Punta
   momento.
 - `Perfil` aprende el consumo de la casa hora a hora y lo prevé con
   prudencia: la media más unas desviaciones (docs/DECISIONES.md §4).
+- `a_cubrir` mira con los precios en qué periodos compensa no importar:
+  la Punta, también el Llano o ninguno (docs/DECISIONES.md §3).
 """
 from __future__ import annotations
 
@@ -134,6 +137,57 @@ def por_horas(tramos: Sequence[Tramo]) -> list[Tramo]:
             siguiente += 1
         salida.append(vigente)
     return salida
+
+
+# ── Los precios ──────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class Precios:
+    """€/kWh de cada periodo y lo que se cobra por cada kWh exportado."""
+
+    valle: float
+    llano: float
+    punta: float
+    excedentes: float = 0.0
+
+
+def ahorro_por_kwh(precios: Precios, bateria: Bateria, periodo: str) -> float:
+    """€ que gana cada kWh que llega a la casa desde la batería cargada en
+    Valle, si ese día hace falta en `periodo` (si no, se importaría)."""
+    return getattr(precios, periodo) - precios.valle * bateria.kwh_red / bateria.kwh_casa
+
+
+def perdida_por_kwh(precios: Precios, bateria: Bateria) -> float:
+    """€ que pierde cada kWh cargado de más (medido como el que llegaría a la
+    casa): la red se pagó y el sol que habría ocupado su sitio en la batería
+    se exporta."""
+    return (precios.valle * bateria.kwh_red - precios.excedentes * bateria.kwh_sol) / bateria.kwh_casa
+
+
+def a_cubrir(precios: Precios | None, bateria: Bateria) -> tuple[str, ...]:
+    """En qué periodos compensa cargar desde la red para no importar.
+
+    Uno compensa si lo que se gana el día que la carga hace falta supera lo
+    que se pierde el día que sobra (docs/DECISIONES.md §3). Sin precios, solo
+    la Punta.
+    """
+    if precios is None:
+        return (PUNTA,)
+    perdida = max(perdida_por_kwh(precios, bateria), 0.0)
+    return tuple(periodo for periodo in (LLANO, PUNTA) if ahorro_por_kwh(precios, bateria, periodo) > perdida)
+
+
+def cuentas_precios(precios: Precios | None, bateria: Bateria) -> dict[str, float] | None:
+    """Las cuentas de `a_cubrir`, en €/kWh, para los atributos."""
+    if precios is None:
+        return None
+    return {
+        "valle_en_casa": round(precios.valle * bateria.kwh_red / bateria.kwh_casa, 4),
+        "ahorro_llano": round(ahorro_por_kwh(precios, bateria, LLANO), 4),
+        "ahorro_punta": round(ahorro_por_kwh(precios, bateria, PUNTA), 4),
+        "perdida_si_sobra": round(perdida_por_kwh(precios, bateria), 4),
+    }
 
 
 # ── El consumo de la casa ────────────────────────────────────────────
@@ -308,7 +362,7 @@ def objetivo(
 class Plan:
     """Lo que pide una noche, con el sol ya rebajado por el margen."""
 
-    necesario: int  # SOC al acabar el Valle con el que no se importa en Punta
+    necesario: int  # SOC al acabar el Valle con el que no se importa en lo cubierto
     meta: float  # el necesario, sin pasar del máximo del ayudante
     objetivo: float | None  # la meta si hay que cargar para llegar; si no, None
     soc_sin_cargar: float  # SOC previsto al acabar el Valle sin cargar
@@ -316,7 +370,7 @@ class Plan:
     energia: float  # kWh de red que pide la carga
     sin_carga: dict[str, float]  # importación prevista en el día sin cargar
     con_carga: dict[str, float]  # y cargando hasta el objetivo
-    resto: float  # Punta que quedaría aun con el SOC necesario
+    resto: float  # lo que se importaría en lo cubierto aun con el SOC necesario
     sol: float  # kWh de sol previstos desde el fin del Valle (con el margen)
     consumo: float  # kWh de consumo previstos desde el fin del Valle
 
@@ -336,7 +390,7 @@ class Plan:
             "energia_kwh": round(self.energia, 2),
             "sin_carga": {p: round(v, 2) for p, v in self.sin_carga.items() if p != VALLE},
             "con_carga": {p: round(v, 2) for p, v in self.con_carga.items() if p != VALLE},
-            "punta_inevitable_kwh": round(self.resto, 2),
+            "inevitable_kwh": round(self.resto, 2),
             "sol_kwh": round(self.sol, 1),
             "consumo_kwh": round(self.consumo, 1),
         }
@@ -424,6 +478,8 @@ class Lectura:
     consumo_valle: list[float] = field(default_factory=lambda: [CONSUMO_INICIAL] * 24)
     # SOC mínimo del inversor en un día de Valle entero.
     soc_minimo_valle: float = 100.0
+    # Precios de la tarifa; sin ellos se cubre solo la Punta.
+    precios: Precios | None = None
 
 
 @dataclass
@@ -472,12 +528,35 @@ def _kwh(valor: float) -> str:
     return f"{valor:.1f} kWh".replace(".", ",")
 
 
-def _cuentas(plan: Plan) -> str:
+_NOMBRES = {LLANO: "Llano", PUNTA: "Punta"}
+
+
+def _en(cubrir: Sequence[str]) -> str:
+    """«en Punta» o «en Llano ni en Punta», tras «no importar»."""
+    return "en " + " ni en ".join(_NOMBRES[p] for p in cubrir)
+
+
+def _cuentas(plan: Plan, cubrir: Sequence[str]) -> str:
     """De dónde sale el SOC necesario, para el final del motivo."""
     texto = f"{_kwh(plan.sol)} de sol previsto para {_kwh(plan.consumo)} de consumo"
     if plan.resto > TOLERANCIA:
-        texto += f"; ni así se evita del todo: quedarían {_kwh(plan.resto)} en Punta"
+        donde = " y ".join(_NOMBRES[p] for p in cubrir)
+        texto += f"; ni así se evita del todo: quedarían {_kwh(plan.resto)} en {donde}"
     return texto
+
+
+def _euros(valor: float) -> str:
+    """«0,093 €/kWh», con coma decimal."""
+    return f"{valor:.3f} €/kWh".replace(".", ",")
+
+
+def _no_compensa(precios: Precios, bateria: Bateria) -> str:
+    en_casa = precios.valle * bateria.kwh_red / bateria.kwh_casa
+    return (
+        f"Con estos precios no compensa cargar desde la red: un kWh de Valle llega a la casa a "
+        f"{_euros(en_casa)}, y lo ahorrado en Llano ({_euros(precios.llano)}) o Punta "
+        f"({_euros(precios.punta)}) no cubre lo que se pierde los días que sobra"
+    )
 
 
 def _bastan(plan: Plan) -> str:
@@ -491,7 +570,12 @@ def decidir(lectura: Lectura, ajustes: Ajustes, memoria: Memoria) -> Decision:
     fin = ajustes.fin_valle
     a_las = f"a las {fin:02d}:00"
     decide = ajustes.hora_decision.hour + ajustes.hora_decision.minute / 60
-    datos: dict[str, Any] = {}
+    cubrir = a_cubrir(lectura.precios, ajustes.bateria)
+    en = _en(cubrir) if cubrir else ""
+    datos: dict[str, Any] = {
+        "cubre": list(cubrir),
+        "precios": cuentas_precios(lectura.precios, ajustes.bateria),
+    }
 
     def resultado(estado: str, cargar: bool, motivo: str, consigna: int | None = None) -> Decision:
         if cargar:
@@ -513,6 +597,7 @@ def decidir(lectura: Lectura, ajustes: Ajustes, memoria: Memoria) -> Decision:
             fin_valle=fin,
             margen_prevision=ajustes.margen_prevision,
             soc_maximo=ajustes.soc_maximo,
+            cubrir=cubrir,
         )
 
     if hora < fin:
@@ -535,6 +620,9 @@ def decidir(lectura: Lectura, ajustes: Ajustes, memoria: Memoria) -> Decision:
             if memoria.cargando:
                 return resultado(SIN_DATOS, True, f"{falta}: sigue la carga en marcha.", memoria.consigna)
             return resultado(SIN_DATOS, False, f"{falta}: no se carga.")
+        if not cubrir:
+            assert lectura.precios is not None
+            return resultado(NO_HACE_FALTA, False, _no_compensa(lectura.precios, ajustes.bateria) + ".")
         assert lectura.soc is not None and lectura.sol_hoy is not None
         plan = plan_de(lectura.soc, lectura.sol_hoy, hora)
         datos.update(plan.resumen())
@@ -545,7 +633,7 @@ def decidir(lectura: Lectura, ajustes: Ajustes, memoria: Memoria) -> Decision:
         datos["consigna"] = consigna
         if hora < decide:
             return resultado(ESPERANDO, False, f"Se decide a las {ajustes.hora_decision:%H:%M}.")
-        hace_falta = f"{a_las} hacen falta {_pct(plan.meta)} para no importar en Punta ({_cuentas(plan)})"
+        hace_falta = f"{a_las} hacen falta {_pct(plan.meta)} para no importar {en} ({_cuentas(plan, cubrir)})"
         cargar = lectura.soc < (exacta if memoria.cargando else exacta - HISTERESIS)
         if cargar:
             motivo = f"Cargando desde la red hasta el {consigna} %: {hace_falta}."
@@ -559,12 +647,16 @@ def decidir(lectura: Lectura, ajustes: Ajustes, memoria: Memoria) -> Decision:
             NO_HACE_FALTA,
             False,
             f"No hace falta cargar: {a_las} habrá {_pct(plan.soc_sin_cargar)} y {_bastan(plan)} "
-            f"para no importar en Punta ({_cuentas(plan)}).",
+            f"para no importar {en} ({_cuentas(plan, cubrir)}).",
         )
 
     # ── De día: lo que hará esta noche, con lo que se sabe ahora ──
     if lectura.con_periodos_manana is False:
         return resultado(DIA_VALLE, False, "Mañana es Valle todo el día: esta noche no se cargará.")
+    if not cubrir:
+        assert lectura.precios is not None
+        motivo = _no_compensa(lectura.precios, ajustes.bateria) + ": esta noche no se cargará."
+        return resultado(NO_HACE_FALTA, False, motivo)
     falta_dia = []
     if lectura.con_periodos_manana is None:
         falta_dia.append("si mañana es día con periodos")
@@ -591,8 +683,8 @@ def decidir(lectura: Lectura, ajustes: Ajustes, memoria: Memoria) -> Decision:
     datos["soc_medianoche"] = round(soc_noche, 1)
     if plan.objetivo is not None:
         motivo = (
-            f"Esta noche cargará: mañana {a_las} harán falta {_pct(plan.meta)} para no importar en Punta "
-            f"y se llegará a medianoche con unos {_pct(soc_noche)} ({_cuentas(plan)})."
+            f"Esta noche cargará: mañana {a_las} harán falta {_pct(plan.meta)} para no importar {en} "
+            f"y se llegará a medianoche con unos {_pct(soc_noche)} ({_cuentas(plan, cubrir)})."
         )
         if not plan.alcanza:
             motivo += f" Solo cabe hasta el {_pct(plan.soc_posible)}."
@@ -601,5 +693,5 @@ def decidir(lectura: Lectura, ajustes: Ajustes, memoria: Memoria) -> Decision:
         NO_HACE_FALTA,
         False,
         f"Esta noche no hará falta cargar: mañana {a_las} habrá unos {_pct(plan.soc_sin_cargar)} y "
-        f"{_bastan(plan)} ({_cuentas(plan)}).",
+        f"{_bastan(plan)} ({_cuentas(plan, cubrir)}).",
     )

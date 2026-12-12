@@ -21,7 +21,11 @@
           "minimo_4": "SOC mínimo del tramo 4 (14–18, Llano)",
           "minimo_5": "SOC mínimo del tramo 5 (18–22, Punta)",
           "minimo_6": "SOC mínimo del tramo 6 (22–24, Llano)",
-          "minimo_valle": "SOC mínimo en los días de Valle entero"
+          "minimo_valle": "SOC mínimo en los días de Valle entero",
+          "precio_valle": "Precio del Valle",
+          "precio_llano": "Precio del Llano",
+          "precio_punta": "Precio de la Punta",
+          "precio_excedentes": "Precio de los excedentes"
         },
         "data_description": {
           "soc": "En %.",
@@ -40,7 +44,11 @@
           "minimo_4": "Hasta qué SOC deja bajar el inversor la batería en ese tramo. Sin él, 20.",
           "minimo_5": "Hasta qué SOC deja bajar el inversor la batería en ese tramo. Sin él, 20.",
           "minimo_6": "Hasta qué SOC deja bajar el inversor la batería en ese tramo. Sin él, 20.",
-          "minimo_valle": "Hasta qué SOC deja bajar el inversor la batería en los días de Valle entero. Sin él, 100."
+          "minimo_valle": "Hasta qué SOC deja bajar el inversor la batería en los días de Valle entero. Sin él, 100.",
+          "precio_valle": "En €/kWh. Con los precios se decide si compensa cubrir solo la Punta, también el Llano o nada. Sin ellos (o si alguno no está disponible), solo la Punta.",
+          "precio_llano": "En €/kWh.",
+          "precio_punta": "En €/kWh.",
+          "precio_excedentes": "En €/kWh: lo que se cobra por exportar. Pon 0 si el inversor no exporta y recorta el sol que sobra. Sin él, 0."
         }
       }
     },
@@ -70,7 +78,11 @@
           "minimo_4": "SOC mínimo del tramo 4 (14–18, Llano)",
           "minimo_5": "SOC mínimo del tramo 5 (18–22, Punta)",
           "minimo_6": "SOC mínimo del tramo 6 (22–24, Llano)",
-          "minimo_valle": "SOC mínimo en los días de Valle entero"
+          "minimo_valle": "SOC mínimo en los días de Valle entero",
+          "precio_valle": "Precio del Valle",
+          "precio_llano": "Precio del Llano",
+          "precio_punta": "Precio de la Punta",
+          "precio_excedentes": "Precio de los excedentes"
         },
         "data_description": {
           "soc": "En %.",
@@ -89,7 +101,11 @@
           "minimo_4": "Hasta qué SOC deja bajar el inversor la batería en ese tramo. Sin él, 20.",
           "minimo_5": "Hasta qué SOC deja bajar el inversor la batería en ese tramo. Sin él, 20.",
           "minimo_6": "Hasta qué SOC deja bajar el inversor la batería en ese tramo. Sin él, 20.",
-          "minimo_valle": "Hasta qué SOC deja bajar el inversor la batería en los días de Valle entero. Sin él, 100."
+          "minimo_valle": "Hasta qué SOC deja bajar el inversor la batería en los días de Valle entero. Sin él, 100.",
+          "precio_valle": "En €/kWh. Con los precios se decide si compensa cubrir solo la Punta, también el Llano o nada. Sin ellos (o si alguno no está disponible), solo la Punta.",
+          "precio_llano": "En €/kWh.",
+          "precio_punta": "En €/kWh.",
+          "precio_excedentes": "En €/kWh: lo que se cobra por exportar. Pon 0 si el inversor no exporta y recorta el sol que sobra. Sin él, 0."
         }
       }
     },

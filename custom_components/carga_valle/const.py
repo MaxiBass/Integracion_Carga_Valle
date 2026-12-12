@@ -21,6 +21,13 @@ CONF_INTERRUPTOR_CARGA = "interruptor_carga"
 # de Valle entero.
 CONF_MINIMOS = ("minimo_1", "minimo_2", "minimo_3", "minimo_4", "minimo_5", "minimo_6")
 CONF_MINIMO_VALLE = "minimo_valle"
+# Precios de la tarifa (€/kWh), opcionales: deciden si se cubre solo la
+# Punta, también el Llano o nada (docs/DECISIONES.md §3).
+CONF_PRECIO_VALLE = "precio_valle"
+CONF_PRECIO_LLANO = "precio_llano"
+CONF_PRECIO_PUNTA = "precio_punta"
+CONF_PRECIO_EXCEDENTES = "precio_excedentes"
+CONF_PRECIOS = (CONF_PRECIO_VALLE, CONF_PRECIO_LLANO, CONF_PRECIO_PUNTA, CONF_PRECIO_EXCEDENTES)
 # La instalación: capacidad útil de la batería (kWh) e importación máxima (kW).
 CONF_CAPACIDAD_BATERIA = "capacidad_bateria"
 CONF_POTENCIA_RED = "potencia_red"
@@ -36,7 +43,7 @@ PRINCIPALES = (
     CONF_OBJETIVO_CARGA,
     CONF_INTERRUPTOR_CARGA,
 )
-FUENTES = (*PRINCIPALES, *CONF_MINIMOS, CONF_MINIMO_VALLE)
+FUENTES = (*PRINCIPALES, *CONF_MINIMOS, CONF_MINIMO_VALLE, *CONF_PRECIOS)
 
 # Si existen, el formulario de alta sale relleno con estas entidades (un
 # inversor Deye, Solcast y los ayudantes de la casa del autor).
@@ -51,6 +58,7 @@ SUGERIDAS = {
     CONF_INTERRUPTOR_CARGA: "input_boolean.cargar_de_grid",
     **{clave: f"input_number.prog_{n}_soc" for n, clave in enumerate(CONF_MINIMOS, start=1)},
     CONF_MINIMO_VALLE: "input_number.soc_objetivo_fin_de_semana",
+    **{clave: f"input_number.{clave}" for clave in CONF_PRECIOS},
 }
 
 # SOC mínimos mientras no se conozcan los de las entidades: en Valle la

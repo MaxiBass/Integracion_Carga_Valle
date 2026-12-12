@@ -21,7 +21,11 @@
           "minimo_4": "Minimum SOC, slot 4 (14–18, mid-peak)",
           "minimo_5": "Minimum SOC, slot 5 (18–22, peak)",
           "minimo_6": "Minimum SOC, slot 6 (22–24, mid-peak)",
-          "minimo_valle": "Minimum SOC on all-day off-peak days"
+          "minimo_valle": "Minimum SOC on all-day off-peak days",
+          "precio_valle": "Off-peak (Valle) price",
+          "precio_llano": "Mid-peak (Llano) price",
+          "precio_punta": "Peak (Punta) price",
+          "precio_excedentes": "Export price"
         },
         "data_description": {
           "soc": "In %.",
@@ -40,7 +44,11 @@
           "minimo_4": "How low the inverter lets the battery go in that slot. Without it, 20.",
           "minimo_5": "How low the inverter lets the battery go in that slot. Without it, 20.",
           "minimo_6": "How low the inverter lets the battery go in that slot. Without it, 20.",
-          "minimo_valle": "How low the inverter lets the battery go on all-day off-peak days. Without it, 100."
+          "minimo_valle": "How low the inverter lets the battery go on all-day off-peak days. Without it, 100.",
+          "precio_valle": "In €/kWh. With the prices it decides whether it pays to cover only the peak, also the mid-peak, or nothing. Without them (or if one is unavailable), only the peak.",
+          "precio_llano": "In €/kWh.",
+          "precio_punta": "In €/kWh.",
+          "precio_excedentes": "In €/kWh: what you are paid for exporting. Set 0 if the inverter does not export and curtails surplus solar. Without it, 0."
         }
       }
     },
@@ -70,7 +78,11 @@
           "minimo_4": "Minimum SOC, slot 4 (14–18, mid-peak)",
           "minimo_5": "Minimum SOC, slot 5 (18–22, peak)",
           "minimo_6": "Minimum SOC, slot 6 (22–24, mid-peak)",
-          "minimo_valle": "Minimum SOC on all-day off-peak days"
+          "minimo_valle": "Minimum SOC on all-day off-peak days",
+          "precio_valle": "Off-peak (Valle) price",
+          "precio_llano": "Mid-peak (Llano) price",
+          "precio_punta": "Peak (Punta) price",
+          "precio_excedentes": "Export price"
         },
         "data_description": {
           "soc": "In %.",
@@ -89,7 +101,11 @@
           "minimo_4": "How low the inverter lets the battery go in that slot. Without it, 20.",
           "minimo_5": "How low the inverter lets the battery go in that slot. Without it, 20.",
           "minimo_6": "How low the inverter lets the battery go in that slot. Without it, 20.",
-          "minimo_valle": "How low the inverter lets the battery go on all-day off-peak days. Without it, 100."
+          "minimo_valle": "How low the inverter lets the battery go on all-day off-peak days. Without it, 100.",
+          "precio_valle": "In €/kWh. With the prices it decides whether it pays to cover only the peak, also the mid-peak, or nothing. Without them (or if one is unavailable), only the peak.",
+          "precio_llano": "In €/kWh.",
+          "precio_punta": "In €/kWh.",
+          "precio_excedentes": "In €/kWh: what you are paid for exporting. Set 0 if the inverter does not export and curtails surplus solar. Without it, 0."
         }
       }
     },

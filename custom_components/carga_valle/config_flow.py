@@ -1,5 +1,5 @@
-"""Alta y Configurar: las entidades de las que sale la decisión, la batería
-y la potencia de la red.
+"""Alta y Configurar: las entidades de las que sale la decisión (también los
+precios, opcionales), la batería y la potencia de la red.
 
 Los ajustes del día a día (margen de la previsión solar y prudencia con el
 consumo) no están aquí: son entidades del dispositivo y se cambian desde un
@@ -29,6 +29,7 @@ from .const import (
     CONF_MINIMOS,
     CONF_OBJETIVO_CARGA,
     CONF_POTENCIA_RED,
+    CONF_PRECIOS,
     CONF_PREVISION_HOY,
     CONF_PREVISION_MANANA,
     CONF_SOC,
@@ -63,6 +64,7 @@ ESQUEMA = vol.Schema(
         ),
         **{vol.Optional(clave): _NUMERO for clave in CONF_MINIMOS},
         vol.Optional(CONF_MINIMO_VALLE): _NUMERO,
+        **{vol.Optional(clave): _NUMERO for clave in CONF_PRECIOS},
     }
 )
 
@@ -111,10 +113,12 @@ class OpcionesCargaValle(OptionsFlowWithReload):
                 # salen en el formulario) se conservan.
                 ajustes = {k: v for k, v in self.config_entry.options.items() if k not in ESQUEMA.schema}
                 return self.async_create_entry(data={**ajustes, **user_input})
+        opciones = dict(self.config_entry.options)
+        if not any(clave in opciones for clave in CONF_PRECIOS):
+            # Entradas de antes de los precios: salen sugeridos, como en el alta.
+            opciones.update({k: v for k, v in _sugeridas(self.hass).items() if k in CONF_PRECIOS})
         return self.async_show_form(
             step_id="init",
-            data_schema=self.add_suggested_values_to_schema(
-                ESQUEMA, user_input or dict(self.config_entry.options)
-            ),
+            data_schema=self.add_suggested_values_to_schema(ESQUEMA, user_input or opciones),
             errors=errores,
         )

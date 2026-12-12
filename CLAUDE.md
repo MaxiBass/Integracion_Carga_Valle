@@ -7,8 +7,9 @@ para que ese día no se importe en Punta. Hermana de Termo Solar
 (`../Integracion_Termo_Solar`), con la misma forma: decisión pura con
 pruebas, simulación primero y un sensor que explica cada decisión.
 
-**Estado (8-dic-2026): v0.1.0 escrita, con pruebas y documentación, y subida
-a GitHub; sin instalar en Home Assistant.** El análisis con datos reales y
+**Estado (12-dic-2026): instalada en Home Assistant la v0.1.0 (8-dic), con
+«Control» encendido desde el 9-dic. En el repo, la v0.2.0: decide con los
+precios qué periodos cubrir (docs/DECISIONES.md §3).** El análisis con datos reales y
 lo que queda por hacer, en `privado/TRASPASO.md`.
 
 Es **público**, porque HACS no lee repos privados. Por eso:
@@ -33,7 +34,8 @@ Es **público**, porque HACS no lee repos privados. Por eso:
 ```
 custom_components/carga_valle/
   plan.py         la decisión (sin Home Assistant): simula_dia, objetivo,
-                  planear, decidir y Perfil (el consumo con prudencia)
+                  planear, decidir, Perfil (el consumo con prudencia) y
+                  a_cubrir (qué periodos compensa cubrir con los precios)
   gestor.py       lee entradas, llama a plan, manda, aprende del recorder, disco
   const.py        entidades de origen, ajustes y tiempos
   __init__.py     alta y baja de la entrada

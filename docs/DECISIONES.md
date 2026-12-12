@@ -13,6 +13,11 @@ eso el objetivo es la Punta; el Llano se cubre con el sol que sobre.
 Cargar de más también cuesta: si luego hace sol, ese sol se exporta en vez de
 guardarse. Con el objetivo «solo Punta» se carga pocas noches.
 
+Qué periodos se cubren lo deciden los precios de la tarifa, si se le dan
+(§3, «Qué periodos cubrir»): con los habituales de la 2.0TD sale solo la
+Punta, y si cambian (otra comercializadora, un Valle muy barato, una tarifa
+casi plana) se ajusta sin tocar nada más.
+
 ## 2. Cuándo decide
 
 - En la madrugada de los días con tarifa por periodos, al empezar el Valle
@@ -53,7 +58,8 @@ Simula el día hora a hora, desde ahora hasta medianoche:
   inversor).
 
 **SOC necesario:** el más bajo a las 08:00 con el que la simulación no
-importa en Punta. Una importación de hasta 0,05 kWh se da por nula: no se
+importa en los periodos que se cubren (la Punta; abajo, cuándo también el
+Llano). Una importación de hasta 0,05 kWh se da por nula: no se
 carga por migajas. Si ni con el 100 % se consigue, el más bajo a partir del
 cual cargar más ya no mejora. Nunca pasa del máximo del ayudante del
 objetivo.
@@ -66,6 +72,32 @@ del momento.
 Calcula también cuánto cabe cargar esa noche (la potencia que deja libre la
 casa, hora a hora, hasta las 08:00) y lo dice si no alcanza, y cuánto se
 importaría en Punta y en Llano con y sin carga.
+
+**Qué periodos cubrir.** Con los precios (€/kWh de Valle, Llano, Punta y
+excedentes, de cuatro entidades opcionales) se mira, para el Llano y para
+la Punta, si compensa cargar para no importar en ellos:
+
+- lo que **se gana** el día que la carga hace falta, por cada kWh que llega
+  a la casa: el precio del periodo menos lo que cuesta ese kWh traído del
+  Valle por la batería (el Valle más las pérdidas de cargar y descargar);
+- lo que **se pierde** el día que la carga sobra: la red se pagó y el sol
+  que habría ocupado su sitio en la batería se exporta, al precio de los
+  excedentes (si el inversor no exporta y lo recorta, poner 0).
+
+Se cubre el periodo si lo primero supera a lo segundo: como si fuera igual
+de probable que la carga haga falta que que sobre (de cuánto se carga ya se
+encarga la prudencia, §4). Si no compensa en ninguno, no carga y lo dice.
+Sin precios, o si alguna de sus entidades no está disponible, solo la Punta,
+como antes de tenerlos.
+
+Con los rendimientos típicos (un kWh de Valle llega a la casa costando un
+18 % más) y precios de ejemplo de Valle 0,09, Llano 0,12, Punta 0,21 y
+excedentes 0,04 €/kWh: en Punta se ganan 0,104 €/kWh y en Llano 0,014, y
+cargar de más pierde 0,063. Se cubre solo la Punta. Con un Valle a 0,05, el
+Llano también compensa; con todo al mismo precio, nada.
+
+Los horarios de los periodos no salen de los precios: son los de la 2.0TD
+(§8).
 
 **La batería** se mueve con tres equivalencias entre kWh y puntos de SOC,
 distintas por las pérdidas: el sol que sube un punto, la red que sube un
@@ -212,6 +244,4 @@ Configurar; eso recarga la entrada sin perder lo aprendido.
 - Algunos atributos (SOC previstos, importaciones) cambian casi cada minuto
   y el recorder guarda cada cambio. Si pesa, sacarlos del recorder o
   redondearlos más.
-- Cubrir también el Llano: `plan.planear` ya lo admite (`cubrir`), pero no
-  hay ajuste para ello.
 - Solo la 2.0TD con el horario de la península y Baleares.

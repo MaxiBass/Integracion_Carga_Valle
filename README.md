@@ -18,10 +18,17 @@ el SOC mínimo de cada tramo del inversor, y busca **el SOC más bajo a las
   que la batería perderá parada hasta las 08:00.
 - Si esa noche no da tiempo a llegar, carga lo que quepa y lo dice.
 
-Solo cubre la Punta. Pasar energía de la red por la batería pierde en torno
-a un 15–20 %, así que cargar en Valle para no comprar en Llano casi no
-compensa; para no comprar en Punta, sí. Cargar de más también cuesta: si
-luego hace sol, ese sol se exporta en vez de guardarse.
+Normalmente solo cubre la Punta. Pasar energía de la red por la batería
+pierde en torno a un 15–20 %, así que cargar en Valle para no comprar en
+Llano casi no compensa; para no comprar en Punta, sí. Cargar de más también
+cuesta: si luego hace sol, ese sol se exporta en vez de guardarse.
+
+Si se le dan los **precios** de la tarifa (Valle, Llano, Punta y
+excedentes), lo decide con ellos: cubre un periodo si lo que se ahorra el
+día que la carga hace falta supera lo que se pierde el día que sobra. Así,
+si cambian los precios, se ajusta sola: con un Valle muy barato cubre
+también el Llano, y con una tarifa casi plana deja de cargar. Las cuentas,
+en [docs/DECISIONES.md](docs/DECISIONES.md) §3.
 
 Los días de Valle entero (sábados, domingos y festivos nacionales de fecha
 fija) no carga. De día enseña lo que hará esa noche con la previsión de ese
@@ -63,7 +70,7 @@ marcha.
 
 | Entidad | Qué es |
 |---|---|
-| `sensor.carga_valle_estado` | Esperando / Cargará esta noche / Cargando / Cargada / No hace falta / Día de Valle / Sin datos |
+| `sensor.carga_valle_estado` | Esperando / Cargará esta noche / Cargando / Cargada / No hace falta / Día de Valle / Sin datos. En los atributos, qué periodos cubre y las cuentas de los precios |
 | `sensor.carga_valle_motivo` | La explicación, en una frase |
 | `binary_sensor.carga_valle_orden` | Lo que manda (o mandaría): cargar desde la red |
 | `sensor.carga_valle_objetivo` | SOC necesario a las 08:00. En los atributos, la consigna, el SOC previsto sin cargar y el más alto al que se llega esa noche |
@@ -103,13 +110,17 @@ Opcional:
   00, 08, 10, 14, 18 y 22 h) y el de los días de Valle entero. Sin ellos, se
   supone que en Valle la batería no descarga y en el resto baja hasta el
   20 %.
+- Los **precios** en €/kWh de Valle, Llano y Punta (por ejemplo, ayudantes
+  `input_number`) y, si se quiere, el de los excedentes (sin él, 0). Sin
+  ellos, o si alguno no está disponible, cubre solo la Punta.
 
 La batería se modela con rendimientos típicos de un inversor híbrido a
 partir de su capacidad: 98 % cargando con sol, 90 % desde la red, 94 %
 descargando y 50 W de consumo propio con la batería parada.
 
 Las horas de los periodos son las de la 2.0TD en la península y Baleares:
-Valle de 0 a 8, Punta de 10 a 14 y de 18 a 22, y Llano el resto.
+Valle de 0 a 8, Punta de 10 a 14 y de 18 a 22, y Llano el resto. Los
+precios pueden cambiar; los horarios, no sin tocar el código.
 
 ## Instalación
 

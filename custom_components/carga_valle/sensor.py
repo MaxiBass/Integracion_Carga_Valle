@@ -45,11 +45,14 @@ SENSORES: tuple[DescripcionCarga, ...] = (
             "consigna": g.decision.consigna,
             "simulacion": not g.control,
             "encendidos_esta_noche": g.encendidos,
+            "cubre": g.decision.datos.get("cubre"),
+            "precios": g.decision.datos.get("precios"),
         },
     ),
     # El motivo, como texto, para ponerlo tal cual en un panel.
     DescripcionCarga(key="motivo", valor=lambda g: g.decision.motivo[:255]),
-    # El SOC que hace falta al acabar el Valle para no importar en Punta.
+    # El SOC que hace falta al acabar el Valle para no importar en Punta (y en
+    # Llano, si los precios lo piden).
     DescripcionCarga(
         key="objetivo",
         native_unit_of_measurement=PERCENTAGE,
@@ -75,7 +78,7 @@ SENSORES: tuple[DescripcionCarga, ...] = (
             "punta_con_carga": _importacion(g, "con_carga", plan.PUNTA),
             "llano_sin_carga": _importacion(g, "sin_carga", plan.LLANO),
             "llano_con_carga": _importacion(g, "con_carga", plan.LLANO),
-            "punta_inevitable": g.decision.datos.get("punta_inevitable_kwh"),
+            "inevitable": g.decision.datos.get("inevitable_kwh"),
             "sol_previsto": g.decision.datos.get("sol_kwh"),
             "consumo_previsto": g.decision.datos.get("consumo_kwh"),
         },
