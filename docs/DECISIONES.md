@@ -296,15 +296,23 @@ días o más (3 por defecto) sin llenarse y la simulación con el sol de ese dí
 (con el margen) no llega al 99 %, a las 00:05 se carga desde la red con la
 consigna al 100 % y `binary_sensor.carga_valle_carga_correccion` encendido
 (solo con «Control»). Sin mirar precios: es el coste de que el SOC sea de
-fiar. También los días de Valle entero. Si se llena (se detecta la carga
-completa), la deriva vuelve a 0 y se da por hecha. De día, el estado avisa si
-esa noche tocará. Si no se sabe cuándo se llenó por última vez, no hay
+fiar. También los días de Valle entero. Una vez empezada (también la de
+«Arriba»), sigue hasta que se llene, aunque al subir el SOC la simulación
+ya diga que el sol bastaría: se decide cada minuto con el SOC de ese momento
+y, si no, a mitad de carga dejaría de ser de corrección y la casa podría
+cortarla por SOC con el BMS marcando de más (pasó la primera noche, v0.3.0).
+La hora de inicio se guarda en la memoria (`correccion`). Si se llena (se
+detecta la carga completa), la deriva vuelve a 0 y se da por hecha: «Cargada»
+y esa noche ya no se vuelve a cargar. De día, el estado avisa si esa noche
+tocará. Si no se sabe cuándo se llenó por última vez, no hay
 cargas de corrección.
 
 **Cómo encaja con la casa.** La integración sigue sin apagar nada (§5). La
 automatización que corta la carga, mientras «Carga de corrección» esté
 encendido, no debe cortar por SOC (ni rechazar la carga porque el SOC ya
-llega) y sí cortarla cuando la celda más alta llegue al voltaje de lleno.
+llega) y sí cortarla cuando la celda más alta llegue al voltaje de lleno
+durante 1 minuto, lo mismo que pide la integración para darla por llena (la
+carga entra a pulsos y la celda no aguanta mucho seguido por encima).
 Si hay un interruptor que puede apagar la carga por su cuenta (p. ej. según
 la previsión solar), `anula_carga` hace que el motivo lo diga.
 

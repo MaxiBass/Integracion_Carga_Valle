@@ -32,7 +32,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 import math
 from typing import Any
 
@@ -517,6 +517,9 @@ class Memoria:
     consigna: int | None = None
     # Hora (ISO) a la que la carga de esta noche llegó a su consigna.
     alcanzada: str | None = None
+    # Hora (ISO) a la que empezó la carga de corrección de esta noche: sigue
+    # hasta que la batería se llene, aunque al subir el SOC el sol ya bastara.
+    correccion: str | None = None
 
     def a_dict(self) -> dict[str, Any]:
         return dict(self.__dict__)
@@ -529,7 +532,7 @@ class Memoria:
                 memoria.cargando = valor
             elif clave == "consigna" and isinstance(valor, int) and not isinstance(valor, bool):
                 memoria.consigna = valor
-            elif clave in ("noche", "alcanzada") and isinstance(valor, str):
+            elif clave in ("noche", "alcanzada", "correccion") and isinstance(valor, str):
                 setattr(memoria, clave, valor)
         return memoria
 
@@ -619,6 +622,8 @@ def decidir(lectura: Lectura, ajustes: Ajustes, memoria: Memoria) -> Decision:
     ) -> Decision:
         if cargar:
             memoria.consigna, memoria.alcanzada = consigna, None
+            if correccion and memoria.correccion is None:
+                memoria.correccion = ahora.isoformat()
         elif memoria.cargando and estado == CARGADA:
             memoria.alcanzada = ahora.isoformat()
         memoria.cargando = cargar
@@ -681,6 +686,28 @@ def decidir(lectura: Lectura, ajustes: Ajustes, memoria: Memoria) -> Decision:
         hoy = ahora.date().isoformat()
         if memoria.noche != hoy:
             memoria.noche, memoria.cargando, memoria.consigna, memoria.alcanzada = hoy, False, None, None
+            memoria.correccion = None
+        if memoria.correccion is not None:
+            # Una carga de corrección empezada sigue hasta que se llene: al
+            # subir el SOC el sol de hoy acabaría bastando, y la casa cortaría
+            # por SOC con el BMS marcando de más (§9).
+            empezada = datetime.fromisoformat(memoria.correccion)
+            llena = None
+            if lectura.dias_sin_llenar is not None:
+                llena = ahora - timedelta(days=max(lectura.dias_sin_llenar, 0.0))
+            if llena is None or llena < empezada:
+                motivo = (
+                    f"Carga de corrección, empezada a las {empezada:%H:%M} con {sin_llenar()}: se carga desde "
+                    f"la red hasta llenarla, sin cortar por SOC, para que el BMS corrija su SOC."
+                )
+                return resultado(CARGANDO, True, motivo, math.floor(ajustes.soc_maximo), correccion=True)
+            if memoria.cargando:
+                memoria.alcanzada = llena.isoformat()
+            memoria.cargando = False
+            datos["correccion"] = False
+            return Decision(
+                CARGADA, False, f"Llena a las {llena:%H:%M}: carga de corrección hecha.", None, datos, False
+            )
         dias_al_acabar = max(lectura.dias_sin_llenar or 0.0, 0.0) + (24 - hora) / 24
         if toca_llenar(dias_al_acabar, soc_real, lectura.sol_hoy, del_dia(lectura.con_periodos_hoy), hora):
             tope = math.floor(ajustes.soc_maximo)

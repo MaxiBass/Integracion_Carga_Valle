@@ -406,9 +406,23 @@ def test_plan() -> None:
     comprobar(d.cargar and d.correccion, "también en un día de Valle entero")
     d = decidir(lectura("00:05", deriva=0.0, dias_sin_llenar=None), a, Memoria())
     comprobar(not d.correccion and d.consigna == sin.consigna, "sin saber cuándo se llenó, nada de esto")
+    sol_bueno = _horas(4.0, 9, 16)
+    alto = dict(soc=97.0, deriva=6.4, dias_sin_llenar=2.54, sol_hoy=sol_bueno)
+    comprobar(not decidir(lectura("00:56", **alto), a, Memoria()).correccion,
+              "con el SOC ya alto y sol, una noche sin corrección empezada no la empezaría")
+    d = decidir(lectura("00:56", **alto), a, m)
+    comprobar(d.estado == plan.CARGANDO and d.cargar and d.correccion and d.consigna == 100
+              and "empezada a las 00:05" in d.motivo,
+              f"pero la empezada a las 00:05 sigue hasta llenarse aunque el sol ya bastara (13-dic): {d.motivo}")
+    m = Memoria.desde_dict(m.a_dict())
+    d = decidir(lectura("01:30", **dict(alto, soc=None)), a, m)
+    comprobar(d.cargar and d.correccion and m.correccion is not None,
+              "se guarda en disco y sigue aunque falte el SOC")
     d = decidir(lectura("03:00", soc=100.0, deriva=0.0, dias_sin_llenar=0.01), a, m)
-    comprobar(d.estado == plan.CARGADA and not d.cargar and not d.correccion,
-              "en cuanto se llena, la carga de corrección se da por hecha")
+    comprobar(d.estado == plan.CARGADA and not d.cargar and not d.correccion and "Llena a las 02:45" in d.motivo,
+              f"en cuanto se llena, la carga de corrección se da por hecha: {d.motivo}")
+    d = decidir(lectura("04:00", soc=99.0, deriva=0.0, dias_sin_llenar=0.05, sol_hoy=sol_bueno), a, m)
+    comprobar(d.estado == plan.CARGADA and not d.cargar, "y no vuelve a cargar esa noche")
     d = decidir(lectura("00:05", soc=80.0, deriva=40.0, dias_sin_llenar=1.0), a, Memoria())
     comprobar(d.cargar and d.correccion and d.consigna == 100 and "hasta llenarla" in d.motivo,
               f"si lo que hace falta más la deriva pasa del 100 %, también hay que llenarla: {d.motivo}")
