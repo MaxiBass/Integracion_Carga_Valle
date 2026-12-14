@@ -229,6 +229,7 @@ dependan de cómo se llame el dispositivo. No cambiarlos.
 | `sensor.carga_valle_importacion_prevista` | Punta sin cargar; con carga y Llano, en atributos |
 | `sensor.carga_valle_consumo_casa` | consumo previsto de 08 a 24 h; los perfiles, en atributos |
 | `switch.carga_valle_control` | encendido: manda; apagado: simula |
+| `switch.carga_valle_sol_termina` | encendido: la carga de corrección deja que el sol la termine si puede (§9) |
 | `number.carga_valle_margen_prevision` | % que se le quita a la previsión solar |
 | `number.carga_valle_prudencia` | desviaciones que se suman al consumo medio |
 | `sensor.carga_valle_soc_estimado` | SOC real estimado (§9); SOC del BMS, deriva y margen, en atributos |
@@ -304,7 +305,27 @@ cortarla por SOC con el BMS marcando de más (pasó la primera noche, v0.3.0).
 La hora de inicio se guarda en la memoria (`correccion`). Si se llena (se
 detecta la carga completa), la deriva vuelve a 0 y se da por hecha: «Cargada»
 y esa noche ya no se vuelve a cargar. De día, el estado avisa si esa noche
-tocará. Si no se sabe cuándo se llenó por última vez, no hay
+tocará.
+
+**Carga de corrección con el sol** (desde la v0.3.2; `sol_termina`, encendido
+por defecto). Llenarla entera desde la red es caro si el sol del día podría
+terminarla. Cuando toca, se busca el SOC más bajo con el que, cargando en el
+Valle, la simulación con el sol del día (con su margen) llega al 99 %, y se
+carga hasta ahí más `MARGEN_SOL` (5 puntos), en la escala del BMS y sin bajar
+de lo que pediría una noche normal. Es una carga normal: la casa la corta por
+SOC y «Carga de corrección» no se enciende. Una vez empezada sigue hasta su
+consigna, y esa noche no se vuelve a cargar. Se llena desde la red, como
+antes, si:
+
+- el sol del día no la termina ni cargando hasta el 94 %, o haría falta
+  tanto como llenarla;
+- el último intento con el sol no la llenó (la hora del intento se guarda en
+  la memoria, `intento_sol`, y se olvida en cuanto se llena);
+- al acabar el día habrán pasado `dias_correccion` + `DIAS_TOPE_SOL` (2) días
+  sin llenarse, por si se pierde la memoria o Solcast falla dos veces.
+
+Así, con un pronóstico malo, la batería pasa como mucho un día más sin
+llenarse. Si no se sabe cuándo se llenó por última vez, no hay
 cargas de corrección.
 
 **Cómo encaja con la casa.** La integración sigue sin apagar nada (§5). La

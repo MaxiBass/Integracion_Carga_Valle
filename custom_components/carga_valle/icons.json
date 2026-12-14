@@ -67,6 +67,12 @@
         "state": {
           "on": "mdi:robot-outline"
         }
+      },
+      "sol_termina": {
+        "default": "mdi:transmission-tower",
+        "state": {
+          "on": "mdi:solar-power-variant"
+        }
       }
     },
     "number": {

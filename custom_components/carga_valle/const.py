@@ -113,6 +113,9 @@ CONF_PRUDENCIA = "prudencia"
 # y cuánto se desvía hacia arriba ese SOC cada día sin llenarse (puntos).
 CONF_DIAS_CORRECCION = "dias_correccion"
 CONF_DERIVA = "deriva_soc"
+# Encendido: la carga de corrección carga desde la red solo lo justo para que
+# el sol la termine de llenar, si puede; apagado, siempre la llena la red.
+CONF_SOL_TERMINA = "sol_termina"
 
 AJUSTES_POR_DEFECTO = {
     # Apagado: solo calcula y enseña lo que haría (simulación).
@@ -121,6 +124,7 @@ AJUSTES_POR_DEFECTO = {
     CONF_PRUDENCIA: 1.0,
     CONF_DIAS_CORRECCION: 3.0,
     CONF_DERIVA: 2.5,
+    CONF_SOL_TERMINA: True,
 }
 
 # (mínimo, máximo, paso, unidad) de los ajustes numéricos.

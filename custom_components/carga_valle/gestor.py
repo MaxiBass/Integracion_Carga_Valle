@@ -60,6 +60,7 @@ from .const import (
     CONF_CORRIENTE_MINIMA,
     CONF_DERIVA,
     CONF_DIAS_CORRECCION,
+    CONF_SOL_TERMINA,
     CONF_ESPERA_ARRANQUE,
     CONF_INTERRUPTOR_CARGA,
     CONF_MARGEN_PREVISION,
@@ -387,6 +388,7 @@ class GestorCarga:
             fin_valle=FIN_VALLE,
             soc_maximo=self.limites_objetivo()[1],
             dias_correccion=float(self.opcion(CONF_DIAS_CORRECCION)),
+            sol_termina=bool(self.opcion(CONF_SOL_TERMINA)),
         )
 
     # ── Lectura de las entradas ────────────────────────────────────────

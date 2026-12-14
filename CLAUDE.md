@@ -7,10 +7,12 @@ para que ese día no se importe en Punta. Hermana de Termo Solar
 (`../Integracion_Termo_Solar`), con la misma forma: decisión pura con
 pruebas, simulación primero y un sensor que explica cada decisión.
 
-**Estado (12-dic-2026): instalada en Home Assistant la v0.3.0 (deriva del SOC del
+**Estado (14-dic-2026): descargada en Home Assistant la v0.3.2 (deriva del SOC del
 BMS, cargas de corrección y vigilancia de que la carga arranca, docs/DECISIONES.md
 §9; «On/Off Carga de Grid» ya no corta por SOC en una carga de corrección y corta
-al llegar la celda más alta al voltaje de lleno), con los precios configurados y
+al llegar la celda más alta un minuto al voltaje de lleno; desde la v0.3.1 la carga
+de corrección empezada sigue hasta llenarse; desde la v0.3.2, si el sol puede, solo
+carga lo justo para que el sol la termine), con los precios configurados y
 «Control» encendido desde el 9-dic.** El análisis con datos reales y
 lo que queda por hacer, en `privado/TRASPASO.md`.
 
@@ -47,7 +49,8 @@ custom_components/carga_valle/
   sensor.py       estado, motivo, objetivo, energía, importación prevista,
                   consumo, SOC estimado y su margen, última carga completa
   binary_sensor.py  «Orden de cargar», «Carga de corrección», «Carga sin arrancar»
-  switch.py       «Control» (apagado = simulación)
+  switch.py       «Control» (apagado = simulación) y «Que el sol termine la
+                  carga de corrección»
   number.py       margen de la previsión solar, prudencia, días entre cargas
                   completas y deriva diaria del SOC
   entity.py       base de las entidades y dispositivo

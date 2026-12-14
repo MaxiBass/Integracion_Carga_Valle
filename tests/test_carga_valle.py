@@ -67,7 +67,7 @@ ENTIDADES = (
     [f"sensor.carga_valle_{k}" for k in SENSORES]
     + [f"number.carga_valle_{k}" for k in NUMEROS]
     + [f"binary_sensor.carga_valle_{k}" for k in BINARIOS]
-    + ["switch.carga_valle_control"]
+    + ["switch.carga_valle_control", "switch.carga_valle_sol_termina"]
 )
 
 
@@ -102,7 +102,7 @@ def test_ficheros() -> None:
     comprobar(es != en, "en.json no es una copia de es.json")
 
     iconos = json.loads((BASE / "icons.json").read_text("utf-8"))["entity"]
-    esperado = {"sensor": set(SENSORES), "number": set(NUMEROS), "binary_sensor": set(BINARIOS), "switch": {"control"}}
+    esperado = {"sensor": set(SENSORES), "number": set(NUMEROS), "binary_sensor": set(BINARIOS), "switch": {"control", "sol_termina"}}
     comprobar(
         {d: set(v) for d, v in iconos.items()} == {d: set(v) for d, v in es["entity"].items()} == esperado,
         "cada entidad tiene nombre e icono",
@@ -432,6 +432,47 @@ def test_plan() -> None:
     d = decidir(lectura("20:00", deriva=2.5, dias_sin_llenar=1.0, con_periodos_manana=False), a, Memoria())
     comprobar(d.estado == plan.DIA_VALLE and not d.correccion, "y con 2,2 días al acabar mañana, aún no")
 
+    print("\nCarga de corrección con el sol")
+    medio = _horas(1.2, 9, 16)
+    corr = dict(deriva=6.25, dias_sin_llenar=2.5, sol_hoy=medio)
+    m = Memoria()
+    d = decidir(lectura("00:02", **corr), a, m)
+    comprobar(d.estado == plan.ESPERANDO and "con el sol" in d.motivo, "antes de las 00:05 lo anuncia")
+    d = decidir(lectura("00:05", **corr), a, m)
+    comprobar(d.estado == plan.CARGANDO and d.cargar and not d.correccion and d.consigna == 73
+              and d.datos["correccion_sol"] == 73 and m.intento_sol is not None and "terminará de llenar" in d.motivo,
+              f"el sol no la llena solo pero sí desde el 62 % real: carga hasta ahí más 5 puntos y la deriva, "
+              f"y la casa corta por SOC como siempre: {d.motivo}")
+    d = decidir(lectura("00:05", **corr), Ajustes(bateria=bat, potencia_red=4.0, sol_termina=False), Memoria())
+    comprobar(d.cargar and d.correccion and d.consigna == 100, "con «Que el sol termine…» apagado, la llena la red")
+    d = decidir(lectura("01:00", **dict(corr, soc=65.0)), a, m)
+    comprobar(d.cargar and d.consigna == 73, "a mitad de carga sigue con la misma consigna")
+    m = Memoria.desde_dict(m.a_dict())
+    d = decidir(lectura("02:00", **dict(corr, soc=73.0)), a, m)
+    comprobar(d.estado == plan.CARGADA and not d.cargar and "el sol de hoy la terminará" in d.motivo,
+              f"al llegar, cargada (y se guarda en disco): {d.motivo}")
+    d = decidir(lectura("03:00", **dict(corr, soc=72.0)), a, m)
+    comprobar(d.estado == plan.CARGADA and not d.cargar, "y esa noche no vuelve a cargar")
+    d = decidir(lectura("20:00", **dict(corr, soc=50.0, dias_sin_llenar=3.3, sol_manana=medio)), a, m)
+    comprobar(d.estado == plan.CARGARA and d.correccion and "con el sol" not in d.motivo,
+              "si el sol no la llenó, de día avisa de que esta noche la llenará la red")
+    d = decidir(lectura("00:05", "2026-11-19", **dict(corr, dias_sin_llenar=3.5)), a, m)
+    comprobar(d.cargar and d.correccion and d.consigna == 100,
+              "y a la noche siguiente, sin haberse llenado desde el intento, la llena la red")
+    m2 = Memoria(intento_sol=_hora("00:05").isoformat())
+    decidir(lectura("00:05", "2026-11-19", **dict(corr, dias_sin_llenar=0.4)), a, m2)
+    comprobar(m2.intento_sol is None, "si el sol la llenó, el intento queda olvidado")
+    d = decidir(lectura("00:05", **dict(corr, dias_sin_llenar=4.5)), a, Memoria())
+    comprobar(d.cargar and d.correccion and d.consigna == 100,
+              "con 5,5 días al acabar el día (3 + 2 de tope) la llena la red sin mirar el sol")
+    d = decidir(lectura("00:05", **dict(corr, sol_hoy=_horas(0.5, 9, 16))), a, Memoria())
+    comprobar(d.cargar and d.correccion and d.consigna == 100,
+              "si el sol de hoy no da ni para terminarla, la llena la red")
+    d = decidir(lectura("20:00", deriva=5.0, dias_sin_llenar=2.0, sol_manana=medio), a, Memoria())
+    comprobar(d.estado == plan.CARGARA and not d.correccion and "con el sol" in d.motivo
+              and "terminará de llenar" in d.motivo,
+              f"de día avisa de la carga de corrección con el sol: {d.motivo}")
+
 
 # ── Previsión de Solcast ─────────────────────────────────────────────
 
@@ -701,6 +742,8 @@ async def _recorrido(directorio: Path) -> None:
         dispositivos = dr.async_entries_for_config_entry(dr.async_get(hass), entrada.entry_id)
         comprobar(len(dispositivos) == 1 and dispositivos[0].name == "Carga Valle", "un solo dispositivo")
         comprobar(estado("switch.carga_valle_control").state == "off", "empieza en simulación (Control apagado)")
+        comprobar(estado("switch.carga_valle_sol_termina").state == "on",
+                  "«Que el sol termine la carga de corrección» viene encendido")
 
         print("\n  · aprende el consumo de las cuatro últimas semanas")
         g = gestor()
