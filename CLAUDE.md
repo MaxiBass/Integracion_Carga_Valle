@@ -7,7 +7,7 @@ para que ese día no se importe en Punta. Hermana de Termo Solar
 (`../Integracion_Termo_Solar`), con la misma forma: decisión pura con
 pruebas, simulación primero y un sensor que explica cada decisión.
 
-**Estado (14-dic-2026): descargada en Home Assistant la v0.3.2 (deriva del SOC del
+**Estado (14-dic-2026): instalada en Home Assistant la v0.3.2 (deriva del SOC del
 BMS, cargas de corrección y vigilancia de que la carga arranca, docs/DECISIONES.md
 §9; «On/Off Carga de Grid» ya no corta por SOC en una carga de corrección y corta
 al llegar la celda más alta un minuto al voltaje de lleno; desde la v0.3.1 la carga
