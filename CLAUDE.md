@@ -16,7 +16,7 @@ carga lo justo para que el sol la termine), con los precios configurados y
 «Control» encendido desde el 9-dic.** El análisis con datos reales y
 lo que queda por hacer, en `privado/TRASPASO.md`.
 
-Es **público**, porque HACS no lee repos privados. Por eso:
+Es **público**, porque el Marketplace (antes HACS) no lee repos privados. Por eso:
 
 - **Nunca** subir datos reales de casa (consumos, horarios, precios). Las
   pruebas y la documentación usan valores inventados.
@@ -30,7 +30,7 @@ Es **público**, porque HACS no lee repos privados. Por eso:
 - HA real por Samba: `/Volumes/config` (cómo montarlo, en la skill
   `home-assistant-casa`).
 - Flujo de `git push` y reglas: `~/.claude/CLAUDE.md`.
-- HACS sigue commits, no versiones: para instalar sin la interfaz,
+- El Marketplace sigue commits, no versiones: para instalar sin la interfaz,
   `update.install` sobre la entidad `update.*` con `version` = hash corto.
 
 ## Estructura
@@ -89,7 +89,7 @@ privado/            NO se sube: traspaso, datos reales, backtest con plan.py
 3. Commit y push, revisando antes el diff y que no va nada de `privado/`
    (ver `~/.claude/CLAUDE.md`).
 4. Subir la `version` de `manifest.json` cuando esté listo para probar.
-5. Actualizar desde HACS (o `update.install`) y reiniciar HA (preguntando).
+5. Actualizar desde el Marketplace (o `update.install`) y reiniciar HA (preguntando).
 
 No copiar directamente en `/Volumes/config/custom_components/carga_valle`
 sin editar antes en el repo.
