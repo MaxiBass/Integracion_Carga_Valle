@@ -156,7 +156,8 @@ precios pueden cambiar; los horarios, no sin tocar el código.
 
 ## Instalación
 
-HACS → ⋮ → Repositorios personalizados → esta URL, categoría Integración.
+Marketplace (antes HACS) → ⋮ → Repositorios personalizados → esta URL, categoría
+Integración.
 Instalar, reiniciar Home Assistant y añadir «Carga Valle» en Ajustes →
 Dispositivos y servicios.
 
