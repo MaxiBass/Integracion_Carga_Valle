@@ -19,6 +19,7 @@ pero la batería no carga.
 """
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Callable, Mapping
 from datetime import date, datetime, timedelta
 import json
@@ -46,6 +47,8 @@ from homeassistant.util import dt as dt_util
 
 from . import plan
 from .const import (
+    CONSUMO_MEDIA,
+    LIBRE_MINIMO,
     AJUSTES_POR_DEFECTO,
     APRENDER_DESDE,
     CONF_ANULA_CARGA,
@@ -258,6 +261,10 @@ class GestorCarga:
         self.sin_arrancar_desde: datetime | None = None
         self._avisado_en: datetime | None = None
         self._aviso_anula = False
+        # La carga no avanza porque la casa se come lo que se puede importar
+        # (no es que no arranque), y el consumo de los últimos minutos (kW).
+        self.limitada_por_casa = False
+        self._consumos: deque[tuple[datetime, float]] = deque()
         # Lo último que se mandó guardar (en JSON), para pedirlo solo si cambia.
         self._foto_guardada: str | None = None
         self._quitar: list[Callable[[], None]] = []
@@ -418,6 +425,32 @@ class GestorCarga:
     def _encendido(self) -> bool | None:
         return self._binario(CONF_INTERRUPTOR_CARGA)
 
+    def _consumo(self) -> float | None:
+        """Lo que gasta ahora la casa, en kW (el sensor puede dar W o kW)."""
+        estado = self._estado(CONF_CONSUMO)
+        if estado is None:
+            return None
+        try:
+            valor = float(estado.state)
+        except ValueError:
+            return None
+        unidad = estado.attributes.get("unit_of_measurement")
+        if unidad == "W":
+            return max(valor, 0.0) / 1000
+        return max(valor, 0.0) if unidad == "kW" else None
+
+    def _consumo_medio(self, ahora: datetime) -> float | None:
+        """La media del consumo de los últimos `CONSUMO_MEDIA` (las estufas
+        van y vienen: así el motivo no cambia cada minuto)."""
+        consumo = self._consumo()
+        if consumo is not None:
+            self._consumos.append((ahora, consumo))
+        while self._consumos and ahora - self._consumos[0][0] > CONSUMO_MEDIA:
+            self._consumos.popleft()
+        if not self._consumos:
+            return None
+        return sum(valor for _cuando, valor in self._consumos) / len(self._consumos)
+
     def _soc(self) -> float | None:
         soc = self._numero(CONF_SOC)
         return soc if soc is not None and 0 <= soc <= 100 else None
@@ -524,6 +557,7 @@ class GestorCarga:
             precios=self._precios(),
             deriva=deriva,
             dias_sin_llenar=dias,
+            consumo_ahora=self._consumo_medio(ahora),
         )
 
     # ── Ciclo ──────────────────────────────────────────────────────────
@@ -638,7 +672,14 @@ class GestorCarga:
         if soc is None or objetivo is None or objetivo - soc <= 3:
             return False
         celda = self._numero(CONF_CELDA_MAXIMA)
-        return celda is None or celda < float(self.instalacion(CONF_TENSION_LLENA))
+        if celda is not None and celda >= float(self.instalacion(CONF_TENSION_LLENA)):
+            return False
+        # Si la casa se come lo que se puede importar, no carga, pero no es
+        # que no arranque: el motivo lo explica (17-dic).
+        potencia = float(self.opciones.get(CONF_POTENCIA_RED) or 0.0)
+        consumo = self._consumo()
+        self.limitada_por_casa = potencia > 0 and consumo is not None and potencia - consumo < LIBRE_MINIMO
+        return not self.limitada_por_casa
 
     def _vigilar_carga(self, ahora: datetime) -> None:
         """Con la carga desde la red encendida y tocando cargar, la batería
@@ -646,6 +687,7 @@ class GestorCarga:
         corriente = self._corriente()
         if corriente is not None and corriente >= float(self.instalacion(CONF_CORRIENTE_MINIMA)):
             self._carga_vista = ahora
+        self.limitada_por_casa = False
         if not self._encendido() or not self.opciones.get(CONF_CORRIENTE):
             self._encendida_en = self._debe_desde = None
             self.sin_arrancar, self.sin_arrancar_desde = False, None
@@ -689,6 +731,10 @@ class GestorCarga:
             f"Corriente: {numero(corriente, '.1f')} A; SOC del BMS: {numero(self._soc(), '.0f')} %; "
             f"objetivo: {numero(self._numero(CONF_OBJETIVO_CARGA), '.0f')} %."
         )
+        if potencia := float(self.opciones.get(CONF_POTENCIA_RED) or 0.0):
+            consumo = self._consumo()
+            gasta = "sin dato" if consumo is None else f"{numero(consumo, '.2f')} kW"
+            lineas.append(f"Consumo de la casa: {gasta}; se pueden importar {numero(potencia, '.2f')} kW.")
         for entity_id in self.opciones.get(CONF_AVISO_ENTIDADES) or []:
             estado = self.hass.states.get(entity_id)
             if estado is not None:

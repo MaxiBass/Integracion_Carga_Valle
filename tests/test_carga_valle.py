@@ -432,6 +432,27 @@ def test_plan() -> None:
     d = decidir(lectura("20:00", deriva=2.5, dias_sin_llenar=1.0, con_periodos_manana=False), a, Memoria())
     comprobar(d.estado == plan.DIA_VALLE and not d.correccion, "y con 2,2 días al acabar mañana, aún no")
 
+    print("\nLa casa se come lo que se puede importar (17-dic)")
+    d = decidir(lectura("00:05", deriva=6.25, dias_sin_llenar=2.5, consumo_ahora=3.6), a, Memoria())
+    comprobar(d.cargar and d.correccion and d.consigna == 100 and d.datos["libre_kw"] == 0.4
+              and "La casa gasta 3,6 kW de 4 kW: no se llenará esta noche (unos 59 % reales" in d.motivo
+              and "no se llenará esta noche" in d.motivo,
+              f"la carga de corrección sigue (la energía de Valle sirve igual), pero dice que no se llenará: {d.motivo}")
+    d = decidir(lectura("00:05", deriva=6.25, dias_sin_llenar=2.5, consumo_ahora=0.5), a, Memoria())
+    comprobar(d.cargar and d.correccion and "La casa gasta" not in d.motivo and d.datos["al_paso"] == 100.0,
+              "si la casa deja sitio, nada que decir")
+    d = decidir(lectura("00:05", consumo_ahora=3.8), a, Memoria())
+    comprobar(d.cargar and d.consigna == 76 and "La casa gasta 3,8 kW de 4 kW: a este paso llegará hasta unos 53 % a las 08:00" in d.motivo,
+              f"una carga normal también dice hasta dónde llegará a este paso: {d.motivo}")
+    d = decidir(lectura("00:05", consumo_ahora=1.0), a, Memoria())
+    comprobar("La casa gasta" not in d.motivo, "y nada si llega a la consigna")
+    d = decidir(lectura("20:00", deriva=5.0, dias_sin_llenar=2.0, consumo_valle=[3.8] * 24, consumo=[3.8] * 24),
+                a, Memoria())
+    comprobar(d.estado == plan.CARGARA and d.correccion and "Con el consumo previsto solo cabe hasta" in d.motivo,
+              f"de día avisa si con el consumo previsto no cabe llenarla: {d.motivo}")
+    d = decidir(lectura("20:00", deriva=5.0, dias_sin_llenar=2.0), a, Memoria())
+    comprobar(d.estado == plan.CARGARA and "solo cabe" not in d.motivo, "y no si cabe")
+
     print("\nCarga de corrección con el sol")
     medio = _horas(1.2, 9, 16)
     corr = dict(deriva=6.25, dias_sin_llenar=2.5, sol_hoy=medio)
@@ -1024,7 +1045,8 @@ async def _recorrido(directorio: Path) -> None:
                   and avisos_notify[0]["entity_id"] == "notify.telegram_prueba"
                   and "no arranca" in avisos_notify[0]["title"]
                   and "-0,5 A" in avisos_notify[0]["message"] and "SOC del BMS: 60 %" in avisos_notify[0]["message"]
-                  and "Carga de red del inversor: on" in avisos_notify[0]["message"],
+                  and "Carga de red del inversor: on" in avisos_notify[0]["message"]
+                  and "se pueden importar 4,00 kW" in avisos_notify[0]["message"],
                   "a los 5 minutos avisa por notify, con la corriente, el SOC y las entidades elegidas")
         fuente("corriente_bateria", 25.0, unit_of_measurement="A")
         await avanzar(1)
@@ -1033,6 +1055,15 @@ async def _recorrido(directorio: Path) -> None:
         await avanzar(6)
         comprobar(estado(SIN_ARRANCAR).state == "on" and len(avisos_notify) == 1,
                   "si se para a medias vuelve el problema, pero no repite el aviso esa noche")
+        fuente("consumo", 3900, unit_of_measurement="W")
+        await avanzar(1)
+        comprobar(estado(SIN_ARRANCAR).state == "off" and estado(SIN_ARRANCAR).attributes["limitada_por_casa"] is True,
+                  "si la casa se come lo que se puede importar, no es que no arranque")
+        await avanzar(15)
+        comprobar(estado(SIN_ARRANCAR).state == "off" and len(avisos_notify) == 1
+                  and "La casa gasta 3,9 kW de 4 kW: no se llenará esta noche" in estado(MOTIVO).state,
+                  f"ni avisa por ello, y con la media de 15 minutos el motivo lo explica: {estado(MOTIVO).state}")
+        fuente("consumo", 500, unit_of_measurement="W")
         fuente("corriente_bateria", 25.0, unit_of_measurement="A")
         soc(97)
         fuente("celda_maxima", 3.46, unit_of_measurement="V")

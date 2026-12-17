@@ -139,6 +139,11 @@ NUMEROS = {
 MARGEN_DERIVA = 0.5
 # Una carga completa: la celda más alta por encima de su umbral este rato.
 CONFIRMA_LLENA = timedelta(seconds=60)
+# De noche, la batería carga con lo que la casa deja libre de lo que se puede
+# importar: con menos de esto (kW) no se espera que cargue (no es que la carga
+# no arranque), y el consumo se promedia en este rato para el motivo.
+LIBRE_MINIMO = 0.5
+CONSUMO_MEDIA = timedelta(minutes=15)
 # Días de historial en los que buscar la última carga completa al arrancar.
 DIAS_BUSCA_LLENA = 30
 

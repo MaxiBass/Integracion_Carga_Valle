@@ -7,7 +7,7 @@
   «Control» encendido). La automatización de la casa no debe cortarla por SOC,
   sino al llenarse (docs/DECISIONES.md §9).
 - «Carga sin arrancar»: la carga desde la red está encendida en Valle y la
-  batería no carga.
+  batería no carga, aunque la casa deja potencia libre para ella.
 """
 from __future__ import annotations
 
@@ -76,4 +76,8 @@ class CargaSinArrancar(EntidadCarga, BinarySensorEntity):
     @property
     def extra_state_attributes(self) -> dict:
         desde = self._gestor.sin_arrancar_desde
-        return {"desde": None if desde is None else desde.isoformat()}
+        return {
+            "desde": None if desde is None else desde.isoformat(),
+            # No carga porque la casa se come lo que se puede importar.
+            "limitada_por_casa": self._gestor.limitada_por_casa,
+        }

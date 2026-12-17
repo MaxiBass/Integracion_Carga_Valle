@@ -512,6 +512,10 @@ class Lectura:
     # carga completa) y días desde esa carga (None: no se sabe).
     deriva: float = 0.0
     dias_sin_llenar: float | None = None
+    # Lo que gasta ahora la casa (kW, media de los últimos minutos; None: no
+    # se sabe): de noche, lo que deja libre de `potencia_red` es lo que puede
+    # cargar la batería.
+    consumo_ahora: float | None = None
 
 
 @dataclass
@@ -570,6 +574,11 @@ def _pct(valor: float) -> str:
 def _kwh(valor: float) -> str:
     """«3,2 kWh», con coma decimal."""
     return f"{valor:.1f} kWh".replace(".", ",")
+
+
+def _kw(valor: float) -> str:
+    """«4,5 kW», con coma decimal."""
+    return f"{valor:.2f}".rstrip("0").rstrip(".").replace(".", ",") + " kW"
 
 
 _NOMBRES = {LLANO: "Llano", PUNTA: "Punta"}
@@ -739,6 +748,41 @@ def decidir(lectura: Lectura, ajustes: Ajustes, memoria: Memoria) -> Decision:
             cubrir=cubrir,
         )
 
+    def al_paso(consigna: int | None = None) -> str:
+        """Con la carga en marcha, si con lo que gasta ahora la casa no da
+        tiempo a llegar a la `consigna` (escala del BMS) o, sin ella, a
+        llenarla antes del fin del Valle: lo dice (con estufas encendidas, a
+        la batería le puede quedar muy poco; docs/DECISIONES.md §9)."""
+        if lectura.consumo_ahora is None or soc_real is None or ajustes.potencia_red <= 0:
+            return ""
+        libre = max(0.0, ajustes.potencia_red - lectura.consumo_ahora)
+        real = min(soc_real + libre * max(fin - hora, 0.0) / ajustes.bateria.kwh_red, 100.0)
+        datos["libre_kw"] = round(libre, 2)
+        datos["al_paso"] = round(min(real + deriva, 100.0), 1)
+        # Corto: el sensor del motivo se queda con 255 caracteres.
+        gasta = f"La casa gasta {_kw(lectura.consumo_ahora)} de {_kw(ajustes.potencia_red)}"
+        if consigna is None:
+            if real >= LLENA:
+                return ""
+            return f" {gasta}: no se llenará esta noche (unos {_pct(real)} reales {a_las})."
+        if real + deriva >= consigna - 1:
+            return ""
+        return f" {gasta}: a este paso llegará hasta unos {_pct(real + deriva)} {a_las}."
+
+    def cabe_llenarla(soc: float | None, sol: list[float] | None, desde: float) -> str:
+        """De día: si con el consumo previsto no cabe llenarla esta noche."""
+        if soc is None or ajustes.potencia_red <= 0:
+            return ""
+        tramos_dia, consumo_dia = del_dia(lectura.con_periodos_manana)
+        prudente = [v * (1 - ajustes.margen_prevision / 100) for v in (sol or [0.0] * 24)]
+        posible = simula_dia(
+            soc, consumo_dia, prudente, tramos_dia, ajustes.bateria, desde=desde, hasta=fin,
+            objetivo_carga=100.0, fin_carga=fin, potencia_red=ajustes.potencia_red,
+        ).soc
+        if posible >= LLENA:
+            return ""
+        return f" Con el consumo previsto solo cabe hasta unos {_pct(posible)} reales: puede que no se llene."
+
     def consigna_normal() -> int | None:
         """La consigna (escala del BMS) de una noche normal, si se puede
         calcular: la de corrección con el sol no baja de ella."""
@@ -770,7 +814,7 @@ def decidir(lectura: Lectura, ajustes: Ajustes, memoria: Memoria) -> Decision:
                     f"Carga de corrección con el sol: se carga desde la red hasta el {consigna} %{en_bms(consigna)} "
                     f"y el sol de hoy la terminará de llenar para que el BMS corrija su SOC."
                 )
-                return resultado(CARGANDO, True, motivo, consigna)
+                return resultado(CARGANDO, True, motivo + al_paso(consigna), consigna)
             cuando = datetime.fromisoformat(memoria.alcanzada) if memoria.alcanzada else ahora
             return resultado(
                 CARGADA, False, f"Cargada a las {cuando:%H:%M} hasta el {consigna} %: el sol de hoy la terminará "
@@ -786,6 +830,7 @@ def decidir(lectura: Lectura, ajustes: Ajustes, memoria: Memoria) -> Decision:
                     f"Carga de corrección, empezada a las {empezada:%H:%M} con {sin_llenar()}: se carga desde "
                     f"la red hasta llenarla, sin cortar por SOC, para que el BMS corrija su SOC."
                 )
+                motivo += al_paso()
                 return resultado(CARGANDO, True, motivo, math.floor(ajustes.soc_maximo), correccion=True)
             if memoria.cargando:
                 memoria.alcanzada = llena.isoformat()
@@ -811,12 +856,12 @@ def decidir(lectura: Lectura, ajustes: Ajustes, memoria: Memoria) -> Decision:
                     f"Carga de corrección con el sol: {sin_llenar()}. Se carga desde la red hasta el {consigna} %"
                     f"{en_bms(consigna)} y el sol de hoy la terminará de llenar para que el BMS corrija su SOC."
                 )
-                return resultado(CARGANDO, True, motivo, consigna)
+                return resultado(CARGANDO, True, motivo + al_paso(consigna), consigna)
             motivo = (
                 f"Carga de corrección: {sin_llenar()} y el sol de hoy no la llenará. Se carga desde la red "
                 f"hasta llenarla, sin cortar por SOC, para que el BMS corrija su SOC."
             )
-            return resultado(CARGANDO, True, motivo, tope, correccion=True)
+            return resultado(CARGANDO, True, motivo + al_paso(), tope, correccion=True)
         if lectura.con_periodos_hoy is False:
             return resultado(DIA_VALLE, False, "Hoy es Valle todo el día: no se carga desde la red.")
         falta = None
@@ -862,6 +907,7 @@ def decidir(lectura: Lectura, ajustes: Ajustes, memoria: Memoria) -> Decision:
                 motivo = f"Cargando desde la red hasta el {consigna} %{en_bms(consigna)}: {hace_falta}."
             if not plan.alcanza:
                 motivo += f" Esta noche solo cabe hasta el {_pct(plan.soc_posible)}."
+            motivo += al_paso(None if llenar else consigna)
             return resultado(CARGANDO, True, motivo, consigna, correccion=llenar)
         if memoria.cargando or memoria.alcanzada is not None:
             cuando = datetime.fromisoformat(memoria.alcanzada) if memoria.alcanzada else ahora
@@ -896,6 +942,7 @@ def decidir(lectura: Lectura, ajustes: Ajustes, memoria: Memoria) -> Decision:
             f"Esta noche tocará carga de corrección: {sin_llenar()} y el sol de mañana no la llenará. "
             f"Se cargará desde la red hasta llenarla para que el BMS corrija su SOC."
         )
+        motivo += cabe_llenarla(soc_noche, lectura.sol_manana, decide)
         return resultado(CARGARA, False, motivo, correccion=True)
     if lectura.con_periodos_manana is False:
         return resultado(DIA_VALLE, False, "Mañana es Valle todo el día: esta noche no se cargará.")

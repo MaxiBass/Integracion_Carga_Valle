@@ -328,6 +328,25 @@ Así, con un pronóstico malo, la batería pasa como mucho un día más sin
 llenarse. Si no se sabe cuándo se llenó por última vez, no hay
 cargas de corrección.
 
+**Cuando la casa se come lo que se puede importar** (desde la v0.3.3). De
+noche la batería solo carga con lo que la casa deja libre de `potencia_red`:
+con calefacción eléctrica encendida (por ejemplo, 3,6 kW de 4 posibles) a la
+batería le quedan unos cientos de vatios y una carga de corrección no llega a
+llenarla en toda la noche. La integración no puede
+apagar nada (§5), así que no cambia la decisión (la energía de Valle que entra
+sirve igual) y lo explica:
+
+- con la carga en marcha, con la media del consumo de los últimos 15 minutos
+  (`consumo_ahora`; las estufas van y vienen), calcula hasta dónde llegará a
+  este paso al acabar el Valle (atributos `libre_kw` y `al_paso`) y, si no
+  llega a la consigna (o, en la de corrección, a llenarse), lo dice en el
+  motivo. Si no se llena, la noche siguiente vuelve a tocar;
+- de día, si con el consumo previsto no cabe llenarla esta noche, el motivo
+  de «cargara» lo avisa;
+- la vigilancia no da la carga por «sin arrancar» mientras lo libre sea menos
+  de 0,5 kW (`limitada_por_casa` en «Carga sin arrancar»), y el aviso incluye
+  el consumo de la casa y lo que se puede importar.
+
 **Cómo encaja con la casa.** La integración sigue sin apagar nada (§5). La
 automatización que corta la carga, mientras «Carga de corrección» esté
 encendido, no debe cortar por SOC (ni rechazar la carga porque el SOC ya
