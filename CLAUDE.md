@@ -7,9 +7,10 @@ para que ese día no se importe en Punta. Hermana de Termo Solar
 (`../Integracion_Termo_Solar`), con la misma forma: decisión pura con
 pruebas, simulación primero y un sensor que explica cada decisión.
 
-**Estado (18-dic-2026): instalada y en marcha la v0.3.4 (avisa si el inversor está
-en standby; falta que Maxi pulse Enviar en Configurar para guardar el campo
-«Estado del inversor»). La v0.3.3 avisa cuando la casa no deja cargar.** Antes:
+**Estado (19-dic-2026): instalada y en marcha la v0.3.5 (en días de Valle entero la
+carga de corrección sigue de día hasta llenarse; la deriva cuenta también desde el
+último vaciado del BMS). La v0.3.4 avisa si el inversor está en standby y la v0.3.3
+cuando la casa no deja cargar.** Antes:
 **(14-dic-2026): instalada en Home Assistant la v0.3.2 (deriva del SOC del
 BMS, cargas de corrección y vigilancia de que la carga arranca, docs/DECISIONES.md
 §9; «On/Off Carga de Grid» ya no corta por SOC en una carga de corrección y corta
