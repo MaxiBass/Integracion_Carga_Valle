@@ -35,6 +35,7 @@ from .const import (
     CONF_CORRIENTE,
     CONF_CORRIENTE_MINIMA,
     CONF_ESPERA_ARRANQUE,
+    CONF_ESTADO_INVERSOR,
     CONF_INTERRUPTOR_CARGA,
     CONF_MINIMO_VALLE,
     CONF_MINIMOS,
@@ -102,6 +103,9 @@ ESQUEMA = vol.Schema(
         vol.Optional(CONF_AVISO): EntitySelector(EntitySelectorConfig(domain="notify")),
         vol.Optional(CONF_AVISO_ENTIDADES): EntitySelector(EntitySelectorConfig(multiple=True)),
         vol.Optional(CONF_ANULA_CARGA): EntitySelector(EntitySelectorConfig(domain=["input_boolean", "switch"])),
+        vol.Optional(CONF_ESTADO_INVERSOR): EntitySelector(
+            EntitySelectorConfig(domain=["sensor", "select", "input_select"])
+        ),
     }
 )
 # Lo que llegó con la vigilancia de la batería (v0.3.0).
@@ -162,6 +166,9 @@ class OpcionesCargaValle(OptionsFlowWithReload):
         if CONF_TENSION_LLENA not in opciones:
             # Y las de antes de vigilar la batería.
             opciones.update({k: v for k, v in _sugeridas(self.hass).items() if k in _BATERIA})
+        if CONF_ESTADO_INVERSOR not in opciones:
+            # Y las de antes del estado del inversor (v0.3.4).
+            opciones.update({k: v for k, v in _sugeridas(self.hass).items() if k == CONF_ESTADO_INVERSOR})
         return self.async_show_form(
             step_id="init",
             data_schema=self.add_suggested_values_to_schema(ESQUEMA, user_input or opciones),

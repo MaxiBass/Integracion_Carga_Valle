@@ -65,6 +65,7 @@ from .const import (
     CONF_DIAS_CORRECCION,
     CONF_SOL_TERMINA,
     CONF_ESPERA_ARRANQUE,
+    CONF_ESTADO_INVERSOR,
     CONF_INTERRUPTOR_CARGA,
     CONF_MARGEN_PREVISION,
     CONF_MINIMO_VALLE,
@@ -88,6 +89,7 @@ from .const import (
     DIAS_TARIFA_GUARDADOS,
     DOMAIN,
     ESPERA_ULTIMA_HORA,
+    ESTADOS_PARADO,
     FIN_VALLE,
     FUENTES,
     HORA_DECISION,
@@ -261,6 +263,11 @@ class GestorCarga:
         self.sin_arrancar_desde: datetime | None = None
         self._avisado_en: datetime | None = None
         self._aviso_anula = False
+        # El inversor parado (standby): su estado si lo está, y el último
+        # aviso por ello (aparte del otro: es otra causa).
+        self.inversor_parado: str | None = None
+        self._avisado_parado_en: datetime | None = None
+        self._aviso_parado = False
         # La carga no avanza porque la casa se come lo que se puede importar
         # (no es que no arranque), y el consumo de los últimos minutos (kW).
         self.limitada_por_casa = False
@@ -588,6 +595,7 @@ class GestorCarga:
         lectura = self._leer(ahora)
         self.decision = plan.decidir(lectura, self.ajustes(), self.memoria)
         self._avisar_anula()
+        self._avisar_inversor()
         if self.memoria.noche != self._noche_encendidos:
             self._noche_encendidos, self.encendidos, self._aviso_tope = self.memoria.noche, 0, False
         if self.control:
@@ -611,6 +619,27 @@ class GestorCarga:
         if not self._aviso_anula:
             self._aviso_anula = True
             _LOGGER.warning("Carga Valle: «%s» está encendido y puede apagar la carga desde la red", nombre)
+
+    def _parado(self) -> str | None:
+        """El estado del inversor si es uno en el que no carga (standby)."""
+        estado = self._estado(CONF_ESTADO_INVERSOR)
+        if estado is None or estado.state.lower() not in ESTADOS_PARADO:
+            return None
+        return estado.state
+
+    def _avisar_inversor(self) -> None:
+        """Si el inversor está parado cuando toca o va a tocar cargar, el
+        motivo lo dice (y una vez en el registro): así la carga no arranca."""
+        self.inversor_parado = parado = self._parado()
+        if parado is None:
+            self._aviso_parado = False
+            return
+        if not (self.decision.cargar or self.decision.estado == plan.CARGARA):
+            return
+        self.decision.motivo += f" Ojo: el inversor está en «{parado}» y así no carga desde la red."
+        if not self._aviso_parado:
+            self._aviso_parado = True
+            _LOGGER.warning("Carga Valle: el inversor está en «%s» y así no carga desde la red", parado)
 
     # ── La batería por dentro ──────────────────────────────────────────
 
@@ -674,6 +703,8 @@ class GestorCarga:
         celda = self._numero(CONF_CELDA_MAXIMA)
         if celda is not None and celda >= float(self.instalacion(CONF_TENSION_LLENA)):
             return False
+        if self.inversor_parado is not None:
+            return True  # parado no carga, gaste lo que gaste la casa
         # Si la casa se come lo que se puede importar, no carga, pero no es
         # que no arranque: el motivo lo explica (17-dic).
         potencia = float(self.opciones.get(CONF_POTENCIA_RED) or 0.0)
@@ -688,6 +719,7 @@ class GestorCarga:
         if corriente is not None and corriente >= float(self.instalacion(CONF_CORRIENTE_MINIMA)):
             self._carga_vista = ahora
         self.limitada_por_casa = False
+        self.inversor_parado = self._parado()
         if not self._encendido() or not self.opciones.get(CONF_CORRIENTE):
             self._encendida_en = self._debe_desde = None
             self.sin_arrancar, self.sin_arrancar_desde = False, None
@@ -705,12 +737,17 @@ class GestorCarga:
         if ahora - desde < espera:
             self.sin_arrancar, self.sin_arrancar_desde = False, None
             return
-        if self.sin_arrancar:
-            return
-        self.sin_arrancar, self.sin_arrancar_desde = True, desde
+        if not self.sin_arrancar:
+            self.sin_arrancar, self.sin_arrancar_desde = True, desde
         parada = self._carga_vista is not None and self._carga_vista > self._encendida_en
-        if self._avisado_en is None or ahora - self._avisado_en >= timedelta(hours=12):
-            self._avisado_en = ahora
+        # Un aviso cada 12 h como mucho; el del inversor parado, aparte (es
+        # otra causa: sale aunque ya se avisara de que no carga).
+        ultimo = self._avisado_parado_en if self.inversor_parado else self._avisado_en
+        if ultimo is None or ahora - ultimo >= timedelta(hours=12):
+            if self.inversor_parado:
+                self._avisado_parado_en = ahora
+            else:
+                self._avisado_en = ahora
             self.hass.async_create_task(self._async_avisar(corriente, parada), name=f"{DOMAIN} aviso")
 
     def texto_aviso(self, corriente: float | None, parada: bool) -> tuple[str, str]:
@@ -718,7 +755,15 @@ class GestorCarga:
         minutos = float(self.instalacion(CONF_ESPERA_ARRANQUE))
         interruptor = self._estado(CONF_INTERRUPTOR_CARGA)
         nombre = interruptor.name if interruptor is not None else self.opciones[CONF_INTERRUPTOR_CARGA]
-        if parada:
+        if parado := self.inversor_parado:
+            inversor = self._estado(CONF_ESTADO_INVERSOR)
+            titulo = f"Carga Valle: el inversor está en «{parado}» y no carga"
+            lineas = [
+                f"«{nombre}» está encendido, pero «{inversor.name if inversor else parado}» está en «{parado}»: "
+                "así el inversor no carga desde la red. No se arregla volviendo a encender la carga; "
+                "hay que sacar al inversor de ese estado (o esperar a que lo haga solo, a menudo con el sol)."
+            ]
+        elif parada:
             titulo = "Carga Valle: la carga desde la red se ha parado"
             lineas = [f"«{nombre}» sigue encendido, pero la batería lleva {minutos:.0f} min sin cargar."]
         else:
@@ -949,6 +994,8 @@ class GestorCarga:
                 "encendida_en": None if self._encendida_en is None else self._encendida_en.isoformat(),
                 "carga_vista": None if self._carga_vista is None else self._carga_vista.isoformat(),
                 "avisado_en": None if self._avisado_en is None else self._avisado_en.isoformat(),
+                "inversor_parado": self.inversor_parado,
+                "avisado_parado_en": None if self._avisado_parado_en is None else self._avisado_parado_en.isoformat(),
             },
             "fuentes": {
                 clave: (None if (estado := self._estado(clave)) is None else estado.state) for clave in FUENTES

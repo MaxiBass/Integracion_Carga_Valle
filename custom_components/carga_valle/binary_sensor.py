@@ -80,4 +80,6 @@ class CargaSinArrancar(EntidadCarga, BinarySensorEntity):
             "desde": None if desde is None else desde.isoformat(),
             # No carga porque la casa se come lo que se puede importar.
             "limitada_por_casa": self._gestor.limitada_por_casa,
+            # El estado del inversor si está parado (standby): así no carga.
+            "inversor_parado": self._gestor.inversor_parado,
         }

@@ -580,6 +580,7 @@ FUENTES = {
     "celda_maxima": "sensor.bms_1_bms_cell_voltage_max_value",
     "corriente_bateria": "sensor.bms_1_bms_courant_total",
     "anula_carga": "input_boolean.apagar_carga_de_grid_segun_prevision_solar",
+    "estado_inversor": "sensor.deye_overall_state",
     "aviso": "notify.telegram_prueba",
 }
 # Lo que no se sugiere: el destino de los avisos.
@@ -731,6 +732,7 @@ async def _recorrido(directorio: Path) -> None:
         fuente("celda_maxima", 3.30, unit_of_measurement="V")
         fuente("corriente_bateria", 20.0, unit_of_measurement="A")
         fuente("anula_carga", "off", friendly_name="Apagar la carga según la previsión")
+        fuente("estado_inversor", "ok", friendly_name="Estado del inversor")
         fuente("aviso", "unknown")
         hass.states.async_set("switch.deye_grid_charge_enabled", "on", {"friendly_name": "Carga de red del inversor"})
         await hass.async_block_till_done()
@@ -1029,6 +1031,13 @@ async def _recorrido(directorio: Path) -> None:
         comprobar("Ojo: «Apagar la carga según la previsión» está encendido" in estado(ESTADO).attributes["motivo"],
                   "si el interruptor que puede apagar la carga está encendido, lo dice")
         fuente("anula_carga", "off", friendly_name="Apagar la carga según la previsión")
+        fuente("estado_inversor", "standby", friendly_name="Estado del inversor")
+        await avanzar(1)
+        comprobar("Ojo: el inversor está en «standby» y así no carga desde la red" in estado(MOTIVO).state,
+                  "de día, si el inversor está en standby y esta noche toca cargar, lo dice")
+        fuente("estado_inversor", "ok", friendly_name="Estado del inversor")
+        await avanzar(1)
+        comprobar("standby" not in estado(MOTIVO).state, "en cuanto sale del standby, deja de decirlo")
         fuente("corriente_bateria", -0.5, unit_of_measurement="A")
         solcast(date(2026, 12, 8), 0.1, 0.1)
         n = len(ordenes)
@@ -1063,6 +1072,19 @@ async def _recorrido(directorio: Path) -> None:
         comprobar(estado(SIN_ARRANCAR).state == "off" and len(avisos_notify) == 1
                   and "La casa gasta 3,9 kW de 4 kW: no se llenará esta noche" in estado(MOTIVO).state,
                   f"ni avisa por ello, y con la media de 15 minutos el motivo lo explica: {estado(MOTIVO).state}")
+        fuente("estado_inversor", "Standby", friendly_name="Estado del inversor")
+        await avanzar(5)  # se ve en la primera vuelta y espera 5 minutos desde ahí
+        comprobar(estado(SIN_ARRANCAR).state == "off" and estado(SIN_ARRANCAR).attributes["inversor_parado"] == "Standby"
+                  and len(avisos_notify) == 1, "con el inversor en standby espera lo mismo antes de avisar")
+        await avanzar(1)
+        comprobar(estado(SIN_ARRANCAR).state == "on" and estado(SIN_ARRANCAR).attributes["limitada_por_casa"] is False
+                  and len(avisos_notify) == 2 and "«Standby»" in avisos_notify[1]["title"]
+                  and "«Estado del inversor» está en «Standby»" in avisos_notify[1]["message"]
+                  and "Ojo: el inversor está en «Standby»" in estado(ESTADO).attributes["motivo"],
+                  "en standby avisa aunque la casa gaste mucho y ya se hubiera avisado esa noche: es otra causa")
+        await avanzar(10)
+        comprobar(len(avisos_notify) == 2, "y no repite el aviso del standby")
+        fuente("estado_inversor", "ok", friendly_name="Estado del inversor")
         fuente("consumo", 500, unit_of_measurement="W")
         fuente("corriente_bateria", 25.0, unit_of_measurement="A")
         soc(97)
@@ -1102,7 +1124,8 @@ async def _recorrido(directorio: Path) -> None:
         propios = [m for m in registros.mensajes
                    if DOMINIO in m and "not been tested" not in m and "ya no se vuelve a encender" not in m
                    and "no tiene estadísticas horarias" not in m
-                   and "no arranca" not in m and "se ha parado" not in m and "puede apagar la carga" not in m]
+                   and "no arranca" not in m and "se ha parado" not in m and "puede apagar la carga" not in m
+                   and "no carga" not in m]
         comprobar(not propios, f"sin otros avisos ni errores de la integración en el log {propios[:3]}")
     finally:
         await hass.async_stop(force=True)

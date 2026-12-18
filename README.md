@@ -141,6 +141,9 @@ Opcional:
   Assistant.
 - Un **interruptor que puede apagar la carga** por su cuenta: si está
   encendido cuando toca cargar, el motivo lo dice.
+- El **estado del inversor** (en un Deye con Sunsynk, «Overall state»): si
+  está en `standby` (o `fault`) no carga desde la red, y el aviso y el motivo
+  lo dicen.
 
 Con cargas de corrección, la automatización que corta la carga tiene que
 mirar `binary_sensor.carga_valle_carga_correccion`: mientras esté encendido,

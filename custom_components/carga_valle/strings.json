@@ -34,7 +34,8 @@
           "espera_arranque": "Espera para dar la carga por parada",
           "aviso": "A quién avisar",
           "aviso_entidades": "Entidades que enseñar en el aviso",
-          "anula_carga": "Interruptor que puede apagar la carga"
+          "anula_carga": "Interruptor que puede apagar la carga",
+          "estado_inversor": "Estado del inversor"
         },
         "data_description": {
           "soc": "En %.",
@@ -66,7 +67,8 @@
           "espera_arranque": "En minutos: con la carga encendida y sin cargar durante este rato, se avisa.",
           "aviso": "Entidad notify (por ejemplo, la de Telegram). Siempre se deja además una notificación en Home Assistant.",
           "aviso_entidades": "Su estado se copia en el aviso, para saber después por qué no cargaba (interruptores del inversor, alarmas del BMS…).",
-          "anula_carga": "Si está encendido cuando toca cargar, el motivo avisa de que puede apagar la carga (por ejemplo, el de apagarla según la previsión solar)."
+          "anula_carga": "Si está encendido cuando toca cargar, el motivo avisa de que puede apagar la carga (por ejemplo, el de apagarla según la previsión solar).",
+          "estado_inversor": "Sensor con el estado general del inversor (en un Deye con Sunsynk, «Overall state»). Si dice «standby» (o «fault»), el inversor no carga desde la red: el aviso de que la carga no arranca lo dice y el motivo lo advierte antes de las 00:05. Sin él no se mira."
         }
       }
     },
@@ -109,7 +111,8 @@
           "espera_arranque": "Espera para dar la carga por parada",
           "aviso": "A quién avisar",
           "aviso_entidades": "Entidades que enseñar en el aviso",
-          "anula_carga": "Interruptor que puede apagar la carga"
+          "anula_carga": "Interruptor que puede apagar la carga",
+          "estado_inversor": "Estado del inversor"
         },
         "data_description": {
           "soc": "En %.",
@@ -141,7 +144,8 @@
           "espera_arranque": "En minutos: con la carga encendida y sin cargar durante este rato, se avisa.",
           "aviso": "Entidad notify (por ejemplo, la de Telegram). Siempre se deja además una notificación en Home Assistant.",
           "aviso_entidades": "Su estado se copia en el aviso, para saber después por qué no cargaba (interruptores del inversor, alarmas del BMS…).",
-          "anula_carga": "Si está encendido cuando toca cargar, el motivo avisa de que puede apagar la carga (por ejemplo, el de apagarla según la previsión solar)."
+          "anula_carga": "Si está encendido cuando toca cargar, el motivo avisa de que puede apagar la carga (por ejemplo, el de apagarla según la previsión solar).",
+          "estado_inversor": "Sensor con el estado general del inversor (en un Deye con Sunsynk, «Overall state»). Si dice «standby» (o «fault»), el inversor no carga desde la red: el aviso de que la carga no arranca lo dice y el motivo lo advierte antes de las 00:05. Sin él no se mira."
         }
       }
     },

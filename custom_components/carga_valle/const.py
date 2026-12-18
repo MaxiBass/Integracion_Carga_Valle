@@ -42,6 +42,11 @@ CONF_AVISO_ENTIDADES = "aviso_entidades"
 # Un interruptor de la casa que, encendido, puede apagar la carga (p. ej. el
 # de apagarla según la previsión solar): solo se avisa.
 CONF_ANULA_CARGA = "anula_carga"
+# El estado del inversor (opcional): en standby no carga desde la red aunque
+# todo lo demás esté encendido, y el aviso y el motivo lo dicen.
+CONF_ESTADO_INVERSOR = "estado_inversor"
+# Estados (en minúsculas) en los que el inversor no carga la batería.
+ESTADOS_PARADO = ("standby", "fault")
 # Números de la instalación (en el formulario, no son entidades).
 CONF_TENSION_LLENA = "tension_llena"
 CONF_CARGA_NEGATIVA = "carga_negativa"
@@ -67,7 +72,15 @@ PRINCIPALES = (
     CONF_CELDA_MAXIMA,
     CONF_CORRIENTE,
 )
-FUENTES = (*PRINCIPALES, *CONF_MINIMOS, CONF_MINIMO_VALLE, *CONF_PRECIOS, CONF_AVISO, CONF_ANULA_CARGA)
+FUENTES = (
+    *PRINCIPALES,
+    *CONF_MINIMOS,
+    CONF_MINIMO_VALLE,
+    *CONF_PRECIOS,
+    CONF_AVISO,
+    CONF_ANULA_CARGA,
+    CONF_ESTADO_INVERSOR,
+)
 
 # Si existen, el formulario de alta sale relleno con estas entidades (un
 # inversor Deye con un JK-BMS, Solcast y los ayudantes de la casa del autor).
@@ -87,6 +100,7 @@ SUGERIDAS = {
     CONF_CELDA_MAXIMA: "sensor.bms_1_bms_cell_voltage_max_value",
     CONF_CORRIENTE: "sensor.bms_1_bms_courant_total",
     CONF_ANULA_CARGA: "input_boolean.apagar_carga_de_grid_segun_prevision_solar",
+    CONF_ESTADO_INVERSOR: "sensor.deye_overall_state",
 }
 # Las que salen en el aviso de que la carga no arranca, si existen.
 SUGERIDAS_AVISO = (

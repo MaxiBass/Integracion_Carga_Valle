@@ -34,7 +34,8 @@
           "espera_arranque": "Wait before reporting a stalled charge",
           "aviso": "Who to notify",
           "aviso_entidades": "Entities to show in the notification",
-          "anula_carga": "Switch that may turn the charge off"
+          "anula_carga": "Switch that may turn the charge off",
+          "estado_inversor": "Inverter state"
         },
         "data_description": {
           "soc": "In %.",
@@ -66,7 +67,8 @@
           "espera_arranque": "In minutes: with the charge on and no charging for this long, a notification is sent.",
           "aviso": "A notify entity (for example, Telegram). A Home Assistant notification is always created as well.",
           "aviso_entidades": "Their state is copied into the notification, to find out later why it was not charging (inverter switches, BMS alarms…).",
-          "anula_carga": "If it is on when a charge is due, the reason warns that it may turn the charge off (for example, the one that turns it off based on the solar forecast)."
+          "anula_carga": "If it is on when a charge is due, the reason warns that it may turn the charge off (for example, the one that turns it off based on the solar forecast).",
+          "estado_inversor": "Sensor with the inverter's overall state (on a Deye with Sunsynk, «Overall state»). If it says «standby» (or «fault»), the inverter does not charge from the grid: the warning that the charge does not start says so, and the reason warns before 00:05. Without it, this is not checked."
         }
       }
     },
@@ -109,7 +111,8 @@
           "espera_arranque": "Wait before reporting a stalled charge",
           "aviso": "Who to notify",
           "aviso_entidades": "Entities to show in the notification",
-          "anula_carga": "Switch that may turn the charge off"
+          "anula_carga": "Switch that may turn the charge off",
+          "estado_inversor": "Inverter state"
         },
         "data_description": {
           "soc": "In %.",
@@ -141,7 +144,8 @@
           "espera_arranque": "In minutes: with the charge on and no charging for this long, a notification is sent.",
           "aviso": "A notify entity (for example, Telegram). A Home Assistant notification is always created as well.",
           "aviso_entidades": "Their state is copied into the notification, to find out later why it was not charging (inverter switches, BMS alarms…).",
-          "anula_carga": "If it is on when a charge is due, the reason warns that it may turn the charge off (for example, the one that turns it off based on the solar forecast)."
+          "anula_carga": "If it is on when a charge is due, the reason warns that it may turn the charge off (for example, the one that turns it off based on the solar forecast).",
+          "estado_inversor": "Sensor with the inverter's overall state (on a Deye with Sunsynk, «Overall state»). If it says «standby» (or «fault»), the inverter does not charge from the grid: the warning that the charge does not start says so, and the reason warns before 00:05. Without it, this is not checked."
         }
       }
     },

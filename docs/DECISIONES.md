@@ -367,3 +367,21 @@ notificación en Home Assistant y, si está configurado, la entidad notify de
 de `aviso_entidades` (para saber después por qué). Lo mismo si deja de cargar
 a medias. Un aviso cada 12 horas como mucho. No reintenta: apagar y volver a
 encender sería apagar algo.
+
+**El inversor en standby** (desde la v0.3.4; `estado_inversor`, opcional). Con
+la batería por debajo de su SOC de apagado, un inversor híbrido puede quedarse
+en `standby`: la casa va directa de la red y la carga desde la red no arranca
+aunque todo esté encendido, y no se arregla volviendo a encenderla (pasó dos
+noches). Con el sensor del estado del inversor, si está en `standby` o `fault`
+(`ESTADOS_PARADO`, sin distinguir mayúsculas):
+
+- el motivo lo advierte cuando toca o va a tocar cargar, también de día, para
+  verlo antes de las 00:05 (y una vez en el registro);
+- la vigilancia lo da por «sin arrancar» aunque la casa se coma lo que se
+  puede importar (parado no carga de ninguna forma), con la misma espera;
+- el aviso dice que el inversor está parado y que hay que sacarlo de ese
+  estado. Es otra causa: sale aunque esa noche ya se avisara de que no carga,
+  y como mucho uno cada 12 horas. «Carga sin arrancar» lo enseña en
+  `inversor_parado`.
+
+La integración no intenta despertarlo: sería escribir en el inversor (§5).
