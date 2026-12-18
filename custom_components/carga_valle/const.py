@@ -153,6 +153,9 @@ NUMEROS = {
 MARGEN_DERIVA = 0.5
 # Una carga completa: la celda más alta por encima de su umbral este rato.
 CONFIRMA_LLENA = timedelta(seconds=60)
+# Vacía: el SOC del BMS en 0 % (lo pone ahí con la celda más baja en su voltaje de
+# vacía, y ahí también corrige su SOC) ese mismo rato.
+SOC_VACIA = 0.5
 # De noche, la batería carga con lo que la casa deja libre de lo que se puede
 # importar: con menos de esto (kW) no se espera que cargue (no es que la carga
 # no arranque), y el consumo se promedia en este rato para el motivo.

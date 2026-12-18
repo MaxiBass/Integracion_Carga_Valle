@@ -279,6 +279,15 @@ menos la deriva, con un margen de ± la mitad de la deriva (sale de pocos días
 de datos). No se usa el voltaje en reposo: en LFP la curva es plana entre el
 20 y el 90 %.
 
+El BMS también corrige su SOC al vaciarse: con la celda más baja en su
+voltaje de vacía se pone a 0 %, y ahí el 0 % es de verdad (pasó el 17-dic).
+Desde la v0.3.5, el SOC del BMS un minuto en 0 % se apunta como vaciado
+(`ultima_vacia`; al arrancar, si no hay ninguno, el último del historial: el
+final de la hora en que el mínimo fue 0) y la deriva cuenta desde lo último,
+lleno o vacío. Los días sin llenarse siguen contando desde la última carga
+completa: el BMS solo se corrige en el 0 %, y la carga de corrección sigue
+haciendo falta.
+
 **Qué cambia en la decisión.** Se simula en la escala real: el SOC estimado y
 los mínimos del inversor menos la deriva, porque el inversor para de
 descargar cuando el **BMS** marca el mínimo. La consigna se escribe en la
@@ -347,10 +356,20 @@ sirve igual) y lo explica:
   de 0,5 kW (`limitada_por_casa` en «Carga sin arrancar»), y el aviso incluye
   el consumo de la casa y lo que se puede importar.
 
+**En un día de Valle entero** (desde la v0.3.5) la carga de corrección no
+acaba a las 08:00: sigue de día hasta llenarla, al mismo precio. Si no empezó
+de noche (el inversor parado, HA caído…), empieza de día en cuanto toque y el
+sol que queda no la vaya a llenar. Entre semana, de noche, las estufas pueden
+dejarle muy poco sitio (17-dic); un sábado o un domingo, con el sol y la red
+durante el día, sí se llena. Ese día, una vez llena, ya no vuelve a empezar.
+De día no se calcula hasta dónde llegará con lo que gasta la casa (el sol
+también carga).
+
 **Cómo encaja con la casa.** La integración sigue sin apagar nada (§5). La
 automatización que corta la carga, mientras «Carga de corrección» esté
-encendido, no debe cortar por SOC (ni rechazar la carga porque el SOC ya
-llega) y sí cortarla cuando la celda más alta llegue al voltaje de lleno
+encendido, no debe cortar por SOC ni por sol (ni rechazar la carga porque el
+SOC ya llega o porque hay sol: en un día de Valle entero puede empezar de
+día) y sí cortarla cuando la celda más alta llegue al voltaje de lleno
 durante 1 minuto, lo mismo que pide la integración para darla por llena (la
 carga entra a pulsos y la celda no aguanta mucho seguido por encima).
 Si hay un interruptor que puede apagar la carga por su cuenta (p. ej. según

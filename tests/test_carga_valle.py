@@ -494,6 +494,34 @@ def test_plan() -> None:
               and "terminará de llenar" in d.motivo,
               f"de día avisa de la carga de corrección con el sol: {d.motivo}")
 
+    print("\nCarga de corrección en un día de Valle entero")
+    valle = dict(con_periodos_hoy=False, deriva=7.5, dias_sin_llenar=3.0)
+    m = Memoria()
+    d = decidir(lectura("01:00", **valle), a, m)
+    comprobar(d.cargar and d.correccion and m.correccion is not None, "empieza de madrugada, como siempre")
+    d = decidir(lectura("10:00", **dict(valle, sol_hoy=medio, consumo_ahora=3.3)), a, m)
+    comprobar(d.estado == plan.CARGANDO and d.cargar and d.correccion and d.consigna == 100
+              and "sigue de día" in d.motivo and "La casa gasta" not in d.motivo,
+              f"a las 10:00, sin llenarse, sigue de día (al precio de Valle, con el sol ayudando): {d.motivo}")
+    d = decidir(lectura("15:00", **dict(valle, soc=100.0, deriva=0.0, dias_sin_llenar=0.02)), a, m)
+    comprobar(not d.cargar and not d.correccion and d.estado != plan.CARGANDO,
+              f"en cuanto se llena, deja de cargar y vuelve a lo de siempre: {d.estado}")
+    d = decidir(lectura("16:00", **dict(valle, soc=97.0, deriva=0.1, dias_sin_llenar=0.05)), a, m)
+    comprobar(not d.cargar, "y ese día ya no vuelve a empezar")
+    m = Memoria()
+    d = decidir(lectura("10:00", **valle), a, m)
+    comprobar(d.cargar and d.correccion and "hoy es Valle todo el día" in d.motivo and m.correccion is not None,
+              f"si no empezó de noche (el inversor parado, HA caído…), empieza de día: {d.motivo}")
+    d = decidir(lectura("10:00", **dict(valle, sol_hoy=_horas(4.0, 9, 16))), a, Memoria())
+    comprobar(not d.cargar and d.estado != plan.CARGANDO, "si el sol que queda la llena, no hace falta la red")
+    d = decidir(lectura("10:00", **dict(valle, con_periodos_hoy=True)), a, Memoria())
+    comprobar(not d.cargar, "un día con periodos, de día nunca carga")
+    m = Memoria()
+    decidir(lectura("01:00", **dict(valle, con_periodos_hoy=True)), a, m)
+    d = decidir(lectura("09:00", **dict(valle, con_periodos_hoy=True)), a, m)
+    comprobar(m.correccion is not None and not d.cargar,
+              "y una corrección empezada de noche en un día con periodos acaba a las 08:00 (Llano)")
+
 
 # ── Previsión de Solcast ─────────────────────────────────────────────
 
@@ -651,6 +679,14 @@ async def _recorrido(directorio: Path) -> None:
         return {t: v for t, v in maximos.items() if inicio <= t < fin}
 
     modulo_gestor.leer_maximos = _leer_maximos
+
+    # Y el mínimo del SOC del BMS (para el último vaciado).
+    minimos_soc: dict[datetime, float] = {}
+
+    async def _leer_minimos(_hass, entity_id: str, inicio: datetime, fin: datetime):
+        return {t: v for t, v in minimos_soc.items() if inicio <= t < fin}
+
+    modulo_gestor.leer_minimos = _leer_minimos
 
     # Los avisos por notify, de mentira.
     avisos_notify: list[dict] = []
@@ -1113,14 +1149,42 @@ async def _recorrido(directorio: Path) -> None:
         g2.opciones["carga_negativa"] = False
         await hass.services.async_call("switch", "turn_off", {"entity_id": "switch.carga_valle_control"}, blocking=True)
 
+        print("\n  · la batería vacía: la deriva vuelve a contar desde ahí")
+        g3 = gestor()
+        dias_antes, deriva_antes, _ = g3.estimacion()
+        soc(0)
+        await avanzar(1)
+        vacia = gestor()._vacia_desde
+        await avanzar(1)
+        dias, deriva, _ = g3.estimacion()
+        comprobar(g3.ultima_vacia == vacia and deriva_antes > 1 and deriva < 0.1 and dias > dias_antes
+                  and estado("sensor.carga_valle_soc_estimado").attributes["ultima_vacia"] == g3.ultima_vacia.isoformat(),
+                  f"el BMS un minuto a 0 %: apunta el vaciado y la deriva vuelve a 0 ({deriva_antes:.1f} → "
+                  f"{deriva:.2f}), pero los días sin llenarse siguen contando")
+        soc(30)
+        await avanzar(60 * 24)
+        dias2, deriva2, _ = g3.estimacion()
+        comprobar(casi(deriva2, 2.5, 0.05) and dias2 > dias + 0.99,
+                  f"un día después, 2,5 puntos de deriva desde el vaciado ({deriva2:.2f})")
+        ultima = g3.ultima_vacia
+        g3.ultima_vacia, g3._buscada_vacia = None, False
+        hora_vacia = datetime(2026, 12, 9, 20, tzinfo=ZoneInfo("UTC"))
+        minimos_soc.update({hora_vacia: 0.0, hora_vacia - timedelta(hours=3): 4.0})
+        await g3._async_buscar_vacia()
+        comprobar(g3.ultima_vacia == hora_vacia + timedelta(hours=1),
+                  "sin vaciado apuntado, saca el último del historial (el final de la hora en que el BMS marcó 0 %)")
+        g3.ultima_vacia = ultima
+
         ultimo = gestor()
         comprobar(await hass.config_entries.async_unload(entrada.entry_id), "la entrada se descarga")
         guardado = json.loads((directorio / ".storage" / DOMINIO).read_text("utf-8"))["data"]
         comprobar(guardado["aprendido_hasta"] == ultimo.aprendido_hasta
                   and guardado["perfiles"]["laborable"] == ultimo.perfiles["laborable"].a_dict()
                   and guardado["dias_tarifa"]["2026-11-25"] is True and guardado["minimos"] == list(MINIMOS)
-                  and guardado["ultima_llena"] == ultimo.ultima_llena.isoformat(),
-                  "al descargar deja en disco lo aprendido, los últimos SOC mínimos y la última carga completa")
+                  and guardado["ultima_llena"] == ultimo.ultima_llena.isoformat()
+                  and guardado["ultima_vacia"] == ultimo.ultima_vacia.isoformat(),
+                  "al descargar deja en disco lo aprendido, los últimos SOC mínimos, la última carga completa "
+                  "y el último vaciado")
         propios = [m for m in registros.mensajes
                    if DOMINIO in m and "not been tested" not in m and "ya no se vuelve a encender" not in m
                    and "no tiene estadísticas horarias" not in m

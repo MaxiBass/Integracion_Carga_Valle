@@ -84,6 +84,7 @@ from .const import (
     CONF_TARIFA_MANANA,
     CONF_TENSION_LLENA,
     CONFIRMA_LLENA,
+    SOC_VACIA,
     DIAS_BUSCA_LLENA,
     DIAS_SEMILLA,
     DIAS_TARIFA_GUARDADOS,
@@ -162,23 +163,36 @@ async def leer_maximos(
 
     Aparte para que las pruebas puedan dar los datos.
     """
+    return await _leer_extremos(hass, entity_id, inicio, fin, "max")
+
+
+async def leer_minimos(
+    hass: HomeAssistant, entity_id: str, inicio: datetime, fin: datetime
+) -> dict[datetime, float] | None:
+    """Como `leer_maximos`, con el mínimo de cada hora."""
+    return await _leer_extremos(hass, entity_id, inicio, fin, "min")
+
+
+async def _leer_extremos(
+    hass: HomeAssistant, entity_id: str, inicio: datetime, fin: datetime, tipo: str
+) -> dict[datetime, float] | None:
     if "recorder" not in hass.config.components:
         return None
     from homeassistant.components.recorder.statistics import statistics_during_period
     from homeassistant.helpers.recorder import get_instance
 
     filas = await get_instance(hass).async_add_executor_job(
-        statistics_during_period, hass, inicio, fin, {entity_id}, "hour", None, {"max"}
+        statistics_during_period, hass, inicio, fin, {entity_id}, "hour", None, {tipo}
     )
     horas: dict[datetime, float] = {}
     for fila in filas.get(entity_id, []):
-        maximo = fila.get("max")
-        if maximo is None:
+        valor = fila.get(tipo)
+        if valor is None:
             continue
         empieza = fila["start"]
         if not isinstance(empieza, datetime):
             empieza = dt_util.utc_from_timestamp(float(empieza))
-        horas[empieza] = float(maximo)
+        horas[empieza] = float(valor)
     return horas
 
 
@@ -254,6 +268,11 @@ class GestorCarga:
         self.ultima_llena: datetime | None = None
         self._llena_desde: datetime | None = None
         self._buscada_llena = False
+        # Y cuándo se vació (el BMS a 0 %: también corrige ahí su SOC, y la
+        # deriva vuelve a contar desde ese momento).
+        self.ultima_vacia: datetime | None = None
+        self._vacia_desde: datetime | None = None
+        self._buscada_vacia = False
         # Vigilancia de la carga: cuándo se vio encendida, cuándo empezó a
         # tocar que cargue, la última vez que se vio cargar y el aviso.
         self._encendida_en: datetime | None = None
@@ -302,6 +321,12 @@ class GestorCarga:
             llena = None
         if llena is not None and llena.tzinfo is not None:
             self.ultima_llena = dt_util.as_utc(llena)
+        try:
+            vacia = datetime.fromisoformat(str(datos.get("ultima_vacia")))
+        except ValueError:
+            vacia = None
+        if vacia is not None and vacia.tzinfo is not None:
+            self.ultima_vacia = dt_util.as_utc(vacia)
 
     @callback
     def async_arrancar(self) -> None:
@@ -355,6 +380,7 @@ class GestorCarga:
             "minimos": list(self.minimos),
             "minimo_valle": self.minimo_valle,
             "ultima_llena": None if self.ultima_llena is None else self.ultima_llena.isoformat(),
+            "ultima_vacia": None if self.ultima_vacia is None else self.ultima_vacia.isoformat(),
         }
 
     # ── Ajustes ────────────────────────────────────────────────────────
@@ -511,13 +537,22 @@ class GestorCarga:
                 del self.dias_tarifa[viejo]
         self.dias_tarifa[clave] = con_periodos
 
+    def recalibrado(self) -> datetime | None:
+        """La última vez que el BMS corrigió su SOC: al llenarse o al vaciarse."""
+        return max((m for m in (self.ultima_llena, self.ultima_vacia) if m is not None), default=None)
+
     def estimacion(self, ahora: datetime | None = None) -> tuple[float | None, float, float]:
         """Días desde la última carga completa (None: no se sabe), puntos que
-        el SOC del BMS marca de más por eso y el margen de esa deriva."""
-        if self.ultima_llena is None:
-            return None, 0.0, 0.0
-        dias = max(((ahora or _ahora()) - self.ultima_llena).total_seconds() / 86400, 0.0)
-        deriva = dias * float(self.opcion(CONF_DERIVA))
+        el SOC del BMS marca de más (la deriva desde que corrigió su SOC por
+        última vez, al llenarse o al vaciarse) y el margen de esa deriva."""
+        ahora = ahora or _ahora()
+        dias = None
+        if self.ultima_llena is not None:
+            dias = max((ahora - self.ultima_llena).total_seconds() / 86400, 0.0)
+        desde = self.recalibrado()
+        if desde is None:
+            return dias, 0.0, 0.0
+        deriva = max((ahora - desde).total_seconds() / 86400, 0.0) * float(self.opcion(CONF_DERIVA))
         return dias, deriva, deriva * MARGEN_DERIVA
 
     def soc_estimado(self) -> dict[str, float | None]:
@@ -525,11 +560,18 @@ class GestorCarga:
         soc = self._soc()
         _dias, deriva, margen = self.estimacion()
         if soc is None:
-            return {"estimado": None, "soc_bms": None, "deriva": round(deriva, 1), "margen": round(margen, 1)}
+            return {
+                "estimado": None,
+                "soc_bms": None,
+                "ultima_vacia": None if self.ultima_vacia is None else self.ultima_vacia.isoformat(),
+                "deriva": round(deriva, 1),
+                "margen": round(margen, 1),
+            }
         real = max(soc - deriva, 0.0)
         return {
             "estimado": round(real, 1),
             "soc_bms": soc,
+            "ultima_vacia": None if self.ultima_vacia is None else self.ultima_vacia.isoformat(),
             "deriva": round(deriva, 1),
             "margen": round(margen, 1),
             "minimo": round(max(real - margen, 0.0), 1),
@@ -591,7 +633,9 @@ class GestorCarga:
     def async_actualizar(self) -> None:
         ahora = _ahora()
         self._vigilar_llena(ahora)
+        self._vigilar_vacia(ahora)
         self._quizas_buscar_llena()
+        self._quizas_buscar_vacia()
         lectura = self._leer(ahora)
         self.decision = plan.decidir(lectura, self.ajustes(), self.memoria)
         self._avisar_anula()
@@ -658,6 +702,45 @@ class GestorCarga:
         ):  # se apunta cuando empezó a estar llena
             self.ultima_llena = dt_util.as_utc(self._llena_desde)
             _LOGGER.info("Carga Valle: batería llena (celda más alta a %.3f V)", celda)
+
+    def _vigilar_vacia(self, ahora: datetime) -> None:
+        """Apunta cuándo se vació: el SOC del BMS a 0 % un rato (lo pone ahí
+        al llegar la celda más baja a su voltaje de vacía, y corrige su SOC)."""
+        soc = self._soc()
+        if soc is None:
+            return
+        if soc > SOC_VACIA:
+            self._vacia_desde = None
+            return
+        if self._vacia_desde is None:
+            self._vacia_desde = ahora
+        if ahora - self._vacia_desde >= CONFIRMA_LLENA and (
+            self.ultima_vacia is None or self.ultima_vacia < self._vacia_desde
+        ):
+            self.ultima_vacia = dt_util.as_utc(self._vacia_desde)
+            _LOGGER.info("Carga Valle: batería vacía (el BMS a %.0f %%): la deriva vuelve a contar desde aquí", soc)
+
+    def _quizas_buscar_vacia(self) -> None:
+        """Sin vaciado apuntado, el último del historial (una vez)."""
+        if self._buscada_vacia or self.ultima_vacia is not None or not self.opciones.get(CONF_SOC):
+            return
+        self._buscada_vacia = True
+        self.entry.async_create_background_task(
+            self.hass, self._async_buscar_vacia(), f"{DOMAIN} último vaciado", eager_start=False
+        )
+
+    async def _async_buscar_vacia(self) -> None:
+        fin = _ahora()
+        try:
+            horas = await leer_minimos(self.hass, self.opciones[CONF_SOC], fin - timedelta(days=DIAS_BUSCA_LLENA), fin)
+        except Exception as error:  # noqa: BLE001 - el recorder puede fallar de muchas formas
+            _LOGGER.warning("Carga Valle: no se ha podido buscar el último vaciado en el historial: %s", error)
+            return
+        vacias = [inicio for inicio, minimo in (horas or {}).items() if minimo <= SOC_VACIA]
+        if vacias and self.ultima_vacia is None:
+            # Se sabe la hora, no el minuto: el final, para no quitar de menos.
+            self.ultima_vacia = dt_util.as_utc(min(max(vacias) + timedelta(hours=1), fin))
+            self.async_actualizar()
 
     def _quizas_buscar_llena(self) -> None:
         """Sin carga completa apuntada, la última del historial (una vez)."""
@@ -987,6 +1070,7 @@ class GestorCarga:
             "minimo_valle": self.minimo_valle,
             "encendidos_esta_noche": self.encendidos,
             "ultima_llena": None if self.ultima_llena is None else self.ultima_llena.isoformat(),
+            "ultima_vacia": None if self.ultima_vacia is None else self.ultima_vacia.isoformat(),
             "estimacion": dict(zip(("dias", "deriva", "margen"), self.estimacion(), strict=True)),
             "vigilancia": {
                 "sin_arrancar": self.sin_arrancar,

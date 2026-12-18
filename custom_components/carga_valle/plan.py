@@ -753,8 +753,8 @@ def decidir(lectura: Lectura, ajustes: Ajustes, memoria: Memoria) -> Decision:
         tiempo a llegar a la `consigna` (escala del BMS) o, sin ella, a
         llenarla antes del fin del Valle: lo dice (con estufas encendidas, a
         la batería le puede quedar muy poco; docs/DECISIONES.md §9)."""
-        if lectura.consumo_ahora is None or soc_real is None or ajustes.potencia_red <= 0:
-            return ""
+        if lectura.consumo_ahora is None or soc_real is None or ajustes.potencia_red <= 0 or hora >= fin:
+            return ""  # de día (en un día de Valle entero) el sol también carga: no se predice
         libre = max(0.0, ajustes.potencia_red - lectura.consumo_ahora)
         real = min(soc_real + libre * max(fin - hora, 0.0) / ajustes.bateria.kwh_red, 100.0)
         datos["libre_kw"] = round(libre, 2)
@@ -793,6 +793,34 @@ def decidir(lectura: Lectura, ajustes: Ajustes, memoria: Memoria) -> Decision:
             return None
         exacta = normal.meta + soc_real - normal.soc_sin_cargar + deriva
         return min(math.ceil(exacta), math.floor(ajustes.soc_maximo))
+
+    if hora >= fin and lectura.con_periodos_hoy is False:
+        # ── Día de Valle entero: la carga de corrección sigue (o empieza) de
+        # día, al precio de Valle, hasta llenarla. Por la noche la casa puede
+        # dejarle muy poco sitio (estufas); de día ayuda el sol (§9). ──
+        hoy = ahora.date().isoformat()
+        if memoria.noche != hoy:
+            memoria.noche, memoria.cargando, memoria.consigna, memoria.alcanzada = hoy, False, None, None
+            memoria.correccion = memoria.sol_consigna = None
+        tope = math.floor(ajustes.soc_maximo)
+        if memoria.correccion is not None:
+            empezada = datetime.fromisoformat(memoria.correccion)
+            if llena is None or llena < empezada:
+                motivo = (
+                    f"Carga de corrección, empezada a las {empezada:%H:%M} con {sin_llenar()}: hoy es Valle todo "
+                    f"el día y sigue de día hasta llenarla, sin cortar por SOC, para que el BMS corrija su SOC."
+                )
+                return resultado(CARGANDO, True, motivo, tope, correccion=True)
+        else:
+            dias_al_acabar = max(lectura.dias_sin_llenar or 0.0, 0.0) + (24 - hora) / 24
+            if toca_llenar(dias_al_acabar, soc_real, lectura.sol_hoy, del_dia(False), hora):
+                motivo = (
+                    f"Carga de corrección: {sin_llenar()}, hoy es Valle todo el día y el sol que queda no la "
+                    f"llenará. Se carga desde la red hasta llenarla, sin cortar por SOC, para que el BMS "
+                    f"corrija su SOC."
+                )
+                return resultado(CARGANDO, True, motivo, tope, correccion=True)
+        # Si no, como cualquier día: lo que hará esta noche.
 
     if hora < fin:
         # ── La madrugada de hoy: se decide y, si hace falta, se carga ──
