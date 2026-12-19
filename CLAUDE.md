@@ -7,7 +7,9 @@ para que ese día no se importe en Punta. Hermana de Termo Solar
 (`../Integracion_Termo_Solar`), con la misma forma: decisión pura con
 pruebas, simulación primero y un sensor que explica cada decisión.
 
-**Estado (19-dic-2026): instalada y en marcha la v0.3.5 (en días de Valle entero la
+**Estado (19-dic-2026): instalada y en marcha la v0.3.6 (si hoy y mañana son Valle
+entero y el sol de mañana la llena, la carga de corrección no carga hoy desde la red).
+La v0.3.5: en días de Valle entero la
 carga de corrección sigue de día hasta llenarse; la deriva cuenta también desde el
 último vaciado del BMS). La v0.3.4 avisa si el inversor está en standby y la v0.3.3
 cuando la casa no deja cargar.** Antes:
