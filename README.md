@@ -87,7 +87,7 @@ marcha.
 | `sensor.carga_valle_importacion_prevista` | kWh que se importarían en Punta sin cargar. En los atributos, con carga, el Llano y el sol y el consumo previstos |
 | `sensor.carga_valle_consumo_casa` | Consumo previsto de 08 a 24 h en un día con periodos. En los atributos, los perfiles hora a hora en W (diagnóstico) |
 | `switch.carga_valle_control` | Encendido: manda. Apagado: simula |
-| `switch.carga_valle_sol_termina` | Encendido: la carga de corrección carga desde la red solo lo justo para que el sol la termine de llenar, si puede. Apagado: la llena la red |
+| `switch.carga_valle_sol_termina` | Encendido: la carga de corrección carga desde la red solo lo justo para que el sol la termine de llenar, si puede, y si hoy y mañana son Valle entero y el sol de mañana la llena, hoy no carga. Apagado: la llena la red |
 | `number.carga_valle_margen_prevision` | Cuánto se le quita a la previsión solar (15 %) |
 | `number.carga_valle_prudencia` | Desviaciones típicas que se suman al consumo medio (1) |
 | `sensor.carga_valle_soc_estimado` | SOC real estimado: el del BMS menos la deriva. En los atributos, el del BMS, la deriva y el margen |

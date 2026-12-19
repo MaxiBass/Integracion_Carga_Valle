@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import date, datetime, timedelta
+import dataclasses
 import json
 import logging
 import math
@@ -521,6 +522,35 @@ def test_plan() -> None:
     d = decidir(lectura("09:00", **dict(valle, con_periodos_hoy=True)), a, m)
     comprobar(m.correccion is not None and not d.cargar,
               "y una corrección empezada de noche en un día con periodos acaba a las 08:00 (Llano)")
+
+    print("\nCarga de corrección: hoy y mañana de Valle entero, con el sol de mañana")
+    fuerte = _horas(4.0, 9, 16)
+    finde = dict(valle, con_periodos_manana=False, sol_manana=fuerte)
+    m = Memoria()
+    d = decidir(lectura("01:00", **finde), a, m)
+    comprobar(d.estado == plan.DIA_VALLE and not d.cargar and not d.correccion and m.correccion is None
+              and "sol de mañana" in d.motivo and d.datos.get("espera_sol") and m.intento_sol is not None,
+              f"de madrugada, si el sol de mañana (también Valle entero) la llena, hoy no carga: {d.motivo}")
+    d = decidir(lectura("10:00", **finde), a, m)
+    comprobar(not d.cargar and d.estado == plan.DIA_VALLE, "y de día tampoco")
+    d = decidir(lectura("10:00", **finde), a, Memoria())
+    comprobar(not d.cargar and "sol de mañana" in d.motivo, "de día, sin haber decidido de noche, igual")
+    d = decidir(lectura("01:00", **dict(finde, con_periodos_manana=True)), a, Memoria())
+    comprobar(d.cargar and d.correccion, "si mañana tiene periodos, carga como siempre")
+    d = decidir(lectura("10:00", **dict(finde, sol_manana=oscuro)), a, Memoria())
+    comprobar(d.cargar and d.correccion, "si el sol de mañana no la llena, carga hoy")
+    d = decidir(lectura("01:00", **dict(finde, sol_manana=None)), a, Memoria())
+    comprobar(d.cargar and d.correccion, "sin previsión de mañana, carga hoy")
+    d = decidir(lectura("10:00", **dict(finde, dias_sin_llenar=4.0)), a, Memoria())
+    comprobar(d.cargar and d.correccion, "si mañana ya pasaría del tope (3 + 2 días), no espera")
+    d = decidir(lectura("10:00", **finde), dataclasses.replace(a, sol_termina=False), Memoria())
+    comprobar(d.cargar and d.correccion, "con «Que el sol termine…» apagado, no espera")
+    d = decidir(lectura("10:00", **finde), a, Memoria(intento_sol=_hora("10:00", "2026-11-17").isoformat()))
+    comprobar(d.cargar and d.correccion, "si el último intento con el sol no la llenó, no espera")
+    m = Memoria()
+    decidir(lectura("01:00", **dict(finde, sol_manana=oscuro)), a, m)
+    d = decidir(lectura("10:00", **finde), a, m)
+    comprobar(d.cargar and d.correccion, "una corrección ya empezada sigue aunque mañana haga sol")
 
 
 # ── Previsión de Solcast ─────────────────────────────────────────────

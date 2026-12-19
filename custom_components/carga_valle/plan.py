@@ -720,6 +720,41 @@ def decidir(lectura: Lectura, ajustes: Ajustes, memoria: Memoria) -> Decision:
                 bajo = medio + 1
         return bajo + MARGEN_SOL
 
+    def espera_al_sol(dias_al_acabar: float, soc: float | None, desde: float) -> bool:
+        """Hoy y mañana son de Valle entero: si el sol de mañana (con el margen)
+        la llena partiendo de cómo acabe hoy sin cargar, la carga de corrección
+        de hoy desde la red sobra. Apunta el intento: si no se llena, la
+        siguiente no espera al sol (como `con_sol`)."""
+        if not ajustes.sol_termina or lectura.con_periodos_manana is not False:
+            return False
+        if soc is None or lectura.sol_hoy is None or lectura.sol_manana is None:
+            return False
+        if dias_al_acabar + 1 >= ajustes.dias_correccion + DIAS_TOPE_SOL:
+            return False
+        if memoria.intento_sol is not None:
+            intento = datetime.fromisoformat(memoria.intento_sol)
+            if intento.date() != ahora.date() and (llena is None or llena < intento):
+                return False  # el último intento con el sol no la llenó (el de hoy sigue en pie)
+        tramos_dia, consumo_dia = del_dia(False)
+        margen = 1 - ajustes.margen_prevision / 100
+        hoy_sim = simula_dia(soc, consumo_dia, [v * margen for v in lectura.sol_hoy], tramos_dia, ajustes.bateria,
+                             desde=desde)
+        manana = simula_dia(hoy_sim.soc, consumo_dia, [v * margen for v in lectura.sol_manana], tramos_dia,
+                            ajustes.bateria)
+        if manana.soc_max < LLENA:
+            return False
+        if memoria.intento_sol is None:
+            memoria.intento_sol = ahora.isoformat()
+        datos["espera_sol"] = True
+        return True
+
+    def esperando_al_sol() -> Decision:
+        return resultado(
+            DIA_VALLE, False,
+            f"Toca carga de corrección ({sin_llenar()}), pero hoy y mañana son Valle todo el día y el sol de "
+            f"mañana la llenará: hoy no se carga desde la red.",
+        )
+
     def sin_llenar() -> str:
         """«4 días sin llenarse»."""
         if lectura.dias_sin_llenar is None:
@@ -814,6 +849,8 @@ def decidir(lectura: Lectura, ajustes: Ajustes, memoria: Memoria) -> Decision:
         else:
             dias_al_acabar = max(lectura.dias_sin_llenar or 0.0, 0.0) + (24 - hora) / 24
             if toca_llenar(dias_al_acabar, soc_real, lectura.sol_hoy, del_dia(False), hora):
+                if espera_al_sol(dias_al_acabar, soc_real, hora):
+                    return esperando_al_sol()
                 motivo = (
                     f"Carga de corrección: {sin_llenar()}, hoy es Valle todo el día y el sol que queda no la "
                     f"llenará. Se carga desde la red hasta llenarla, sin cortar por SOC, para que el BMS "
@@ -869,6 +906,8 @@ def decidir(lectura: Lectura, ajustes: Ajustes, memoria: Memoria) -> Decision:
             )
         dias_al_acabar = max(lectura.dias_sin_llenar or 0.0, 0.0) + (24 - hora) / 24
         if toca_llenar(dias_al_acabar, soc_real, lectura.sol_hoy, del_dia(lectura.con_periodos_hoy), hora):
+            if lectura.con_periodos_hoy is False and espera_al_sol(dias_al_acabar, soc_real, hora):
+                return esperando_al_sol()
             tope = math.floor(ajustes.soc_maximo)
             hasta = con_sol(dias_al_acabar, soc_real, lectura.sol_hoy, del_dia(lectura.con_periodos_hoy), hora)
             consigna = None if hasta is None else max(math.ceil(hasta + deriva), consigna_normal() or 0)

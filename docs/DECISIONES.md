@@ -365,6 +365,21 @@ durante el día, sí se llena. Ese día, una vez llena, ya no vuelve a empezar.
 De día no se calcula hasta dónde llegará con lo que gasta la casa (el sol
 también carga).
 
+**Si mañana también es Valle entero** (desde la v0.3.6, un sábado o un
+puente), antes de empezar la carga de corrección se simula el resto de hoy
+sin cargar y después mañana con su previsión (con el margen). Si el sol de
+mañana la llena, hoy no se carga desde la red: se la deja al sol y no se
+gasta nada. Solo se mira mañana (Solcast da más días, pero sin detalle por
+horas fiable). No se espera:
+- si mañana tiene periodos: esa noche ya carga lo que haga falta, y el sol del
+  día con periodos termina la corrección (`con_sol`);
+- con «Que el sol termine la carga de corrección» apagado;
+- si al acabar mañana se pasaría del tope (días entre cargas completas + 2);
+- si el último intento con el sol, de otro día, no la llenó;
+- si la corrección ya empezó: sigue hasta llenarse.
+La espera queda apuntada como un intento con el sol (`intento_sol`): si
+mañana no se llena, la siguiente corrección la hace la red.
+
 **Cómo encaja con la casa.** La integración sigue sin apagar nada (§5). La
 automatización que corta la carga, mientras «Carga de corrección» esté
 encendido, no debe cortar por SOC ni por sol (ni rechazar la carga porque el
