@@ -7,6 +7,8 @@ para que ese día no se importe en Punta. Hermana de Termo Solar
 (`../Integracion_Termo_Solar`), con la misma forma: decisión pura con
 pruebas, simulación primero y un sensor que explica cada decisión.
 
+**22-dic-2026: subida la v0.4.0 (SOC necesario sin saltos, llenar por el plan se revisa
+cada minuto, llena en flotación; docs/DECISIONES.md §3 y §9), pendiente de instalar.**
 **Estado (19-dic-2026): instalada y en marcha la v0.3.6 (si hoy y mañana son Valle
 entero y el sol de mañana la llena, la carga de corrección no carga hoy desde la red).
 La v0.3.5: en días de Valle entero la

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import date, datetime, timedelta
+from itertools import pairwise
 import dataclasses
 import json
 import logging
@@ -427,11 +428,47 @@ def test_plan() -> None:
     d = decidir(lectura("00:05", soc=80.0, deriva=40.0, dias_sin_llenar=1.0), a, Memoria())
     comprobar(d.cargar and d.correccion and d.consigna == 100 and "hasta llenarla" in d.motivo,
               f"si lo que hace falta más la deriva pasa del 100 %, también hay que llenarla: {d.motivo}")
+    m = Memoria()
+    d = decidir(lectura("00:05", soc=80.0, deriva=40.0, dias_sin_llenar=1.0), a, m)
+    comprobar(d.correccion and m.correccion is None and d.datos["necesario"] > 60,
+              "pero no queda apuntada como carga de corrección, y las cuentas de la noche se siguen publicando")
+    d = decidir(lectura("00:06", soc=80.0, deriva=40.0, dias_sin_llenar=1.0, sol_hoy=_horas(4.0, 8, 17)), a, m)
+    comprobar(not d.cargar and not d.correccion,
+              f"si la previsión mejora, se vuelve a decidir y ya no hace falta: {d.motivo}")
+    m = Memoria()
+    d = decidir(lectura("00:05", soc=60.0, deriva=6.25, dias_sin_llenar=2.5), a, m)
+    d2 = decidir(lectura("00:06", soc=60.0, deriva=6.25, dias_sin_llenar=2.5), a, m)
+    comprobar(all(x.correccion and x.datos["necesario"] > 60 and x.datos["sin_carga"]["punta"] > 0
+                  and casi(x.datos["energia_kwh"], (100 - 53.75) * bat.kwh_red, 0.01) for x in (d, d2)),
+              "en una carga de corrección por días también se publican, con los kWh que pide llenarla")
     d = decidir(lectura("20:00", deriva=5.0, dias_sin_llenar=2.0), a, Memoria())
     comprobar(d.estado == plan.CARGARA and d.correccion and not d.cargar and "corrección" in d.motivo,
               "de día avisa de la carga de corrección de esta noche (mañana al acabar serán 3,2 días)")
     d = decidir(lectura("20:00", deriva=2.5, dias_sin_llenar=1.0, con_periodos_manana=False), a, Memoria())
     comprobar(d.estado == plan.DIA_VALLE and not d.correccion, "y con 2,2 días al acabar mañana, aún no")
+
+    print("\nEl SOC necesario, sin saltos (21-dic)")
+    # Un día en el que ni con el 100 % se evita toda la Punta: cada kWh de sol
+    # de más no puede subir de golpe lo que se pide por unas migajas.
+    casa = [0.9] * 8 + [1.6] * 16
+    forma = [0.0] * 9 + [0.1, 0.15, 0.2, 0.2, 0.15, 0.1, 0.07, 0.03] + [0.0] * 7
+    reparto = plan.tramos_2_0td([100, 30, 20, 60, 20, 40])
+    grande = plan.Bateria.tipica(16.0)
+    pedidos = [objetivo(casa, [k / 10 * x for x in forma], reparto, grande) for k in range(40, 180, 2)]
+    saltos = [b[0] - a_[0] for a_, b in pairwise(pedidos) if a_[1] - b[1] < 0.2 and b[0] > a_[0]]
+    comprobar(max(saltos, default=0) <= 4,
+              f"con más sol no pide de golpe mucha más carga por unas migajas (saltos {saltos})")
+    comprobar(pedidos[0][0] == 100 and pedidos[0][1] > 0, "con poco sol sigue pidiendo todo lo que evita Punta")
+    caro = Precios(valle=0.10, llano=0.12, punta=0.21, excedentes=0.0)
+    comprobar(objetivo(plano, oscuro, tramos, bat, precios=caro) == (72, 0.0),
+              "si la Punta se puede evitar entera sin tirar sol, se evita, con cualquier precio que compense")
+
+    print("\nLo que cabe cargar de noche, con el consumo medio")
+    d = decidir(lectura("00:05", consumo=[3.8] * 8 + [0.4] * 16), a, Memoria())
+    d2 = decidir(lectura("00:05", consumo=[3.8] * 8 + [0.4] * 16, consumo_medio=[1.0] * 24), a, Memoria())
+    comprobar("solo cabe hasta" in d.motivo and "solo cabe" not in d2.motivo and d2.consigna == d.consigna
+              and d2.datos["necesario"] == d.datos["necesario"],
+              "la prudencia no hace creer que no cabe, ni cambia lo que hace falta de día")
 
     print("\nLa casa se come lo que se puede importar (17-dic)")
     d = decidir(lectura("00:05", deriva=6.25, dias_sin_llenar=2.5, consumo_ahora=3.6), a, Memoria())
@@ -1094,12 +1131,12 @@ async def _recorrido(directorio: Path) -> None:
                   f"de día avisa de que esta noche toca: {estado(MOTIVO).state}")
         fuente("anula_carga", "on", friendly_name="Apagar la carga según la previsión")
         await avanzar(1)
-        comprobar("Ojo: «Apagar la carga según la previsión» está encendido" in estado(ESTADO).attributes["motivo"],
+        comprobar(estado(MOTIVO).state.startswith("Ojo: «Apagar la carga según la previsión» está encendido"),
                   "si el interruptor que puede apagar la carga está encendido, lo dice")
         fuente("anula_carga", "off", friendly_name="Apagar la carga según la previsión")
         fuente("estado_inversor", "standby", friendly_name="Estado del inversor")
         await avanzar(1)
-        comprobar("Ojo: el inversor está en «standby» y así no carga desde la red" in estado(MOTIVO).state,
+        comprobar(estado(MOTIVO).state.startswith("Ojo: el inversor está en «standby» y así no carga desde la red"),
                   "de día, si el inversor está en standby y esta noche toca cargar, lo dice")
         fuente("estado_inversor", "ok", friendly_name="Estado del inversor")
         await avanzar(1)
@@ -1159,6 +1196,33 @@ async def _recorrido(directorio: Path) -> None:
         comprobar(estado(ESTADO).state == "cargada" and estado(CORRECCION).state == "off"
                   and estado(SIN_ARRANCAR).state == "off" and estado("sensor.carga_valle_dias_sin_carga_completa").state == "0.0",
                   "al llenarse, la carga de corrección se da por hecha")
+        fuente("celda_maxima", 3.32, unit_of_measurement="V")
+        fuente("interruptor_carga", "off")
+        await hass.async_block_till_done()
+
+        print("\n  · llena en flotación (el BMS pide menos voltaje)")
+        g = gestor()
+        antes_llena = g.ultima_llena
+        soc(99)
+        fuente("celda_maxima", 3.38, unit_of_measurement="V")
+        fuente("corriente_bateria", 0.4, unit_of_measurement="A")
+        await avanzar(35)
+        comprobar(g.ultima_llena == antes_llena, "con la carga apagada no se mira")
+        fuente("interruptor_carga", "on")
+        fuente("corriente_bateria", 8.0, unit_of_measurement="A")
+        await avanzar(35)
+        comprobar(g.ultima_llena == antes_llena, "si aún entra corriente, no está llena")
+        fuente("corriente_bateria", 0.4, unit_of_measurement="A")
+        fuente("celda_maxima", 3.33, unit_of_measurement="V")
+        await avanzar(35)
+        comprobar(g.ultima_llena == antes_llena, "si no entra corriente porque no se le da (celda baja), tampoco")
+        fuente("celda_maxima", 3.38, unit_of_measurement="V")
+        await avanzar(25)
+        comprobar(g.ultima_llena == antes_llena, "a los 25 minutos aún espera")
+        await avanzar(10)
+        comprobar(g.ultima_llena > antes_llena and float(estado("sensor.carga_valle_dias_sin_carga_completa").state) < 0.05,
+                  "a los 30 minutos casi sin corriente, la da por llena")
+        g.ultima_llena = antes_llena
         fuente("celda_maxima", 3.32, unit_of_measurement="V")
         fuente("interruptor_carga", "off")
         await hass.async_block_till_done()

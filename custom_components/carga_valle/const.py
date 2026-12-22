@@ -153,6 +153,12 @@ NUMEROS = {
 MARGEN_DERIVA = 0.5
 # Una carga completa: la celda más alta por encima de su umbral este rato.
 CONFIRMA_LLENA = timedelta(seconds=60)
+# También está llena en flotación (el BMS pide menos voltaje tras llenarse): con
+# la carga de la red encendida, este SOC del BMS o más, la celda más alta como
+# mucho estos voltios por debajo de su umbral y menos corriente que la mínima.
+SOC_FLOTACION = 98.0
+TENSION_FLOTACION = 0.08
+CONFIRMA_FLOTACION = timedelta(minutes=30)
 # Vacía: el SOC del BMS en 0 % (lo pone ahí con la celda más baja en su voltaje de
 # vacía, y ahí también corrige su SOC) ese mismo rato.
 SOC_VACIA = 0.5

@@ -83,8 +83,11 @@ from .const import (
     CONF_TARIFA_HOY,
     CONF_TARIFA_MANANA,
     CONF_TENSION_LLENA,
+    CONFIRMA_FLOTACION,
     CONFIRMA_LLENA,
+    SOC_FLOTACION,
     SOC_VACIA,
+    TENSION_FLOTACION,
     DIAS_BUSCA_LLENA,
     DIAS_SEMILLA,
     DIAS_TARIFA_GUARDADOS,
@@ -267,6 +270,7 @@ class GestorCarga:
         # cuándo está la celda más alta en su umbral.
         self.ultima_llena: datetime | None = None
         self._llena_desde: datetime | None = None
+        self._flota_desde: datetime | None = None
         self._buscada_llena = False
         # Y cuándo se vació (el BMS a 0 %: también corrige ahí su SOC, y la
         # deriva vuelve a contar desde ese momento).
@@ -602,6 +606,8 @@ class GestorCarga:
             sol_manana=self._sol(manana),
             consumo=self.perfiles[LABORABLE].prevision(prudencia),
             consumo_valle=self.perfiles[VALLE_ENTERO].prevision(prudencia),
+            consumo_medio=self.perfiles[LABORABLE].prevision(),
+            consumo_valle_medio=self.perfiles[VALLE_ENTERO].prevision(),
             soc_minimo_valle=self._minimo_valle(),
             precios=self._precios(),
             deriva=deriva,
@@ -659,7 +665,8 @@ class GestorCarga:
             return
         estado = self._estado(CONF_ANULA_CARGA)
         nombre = estado.name if estado is not None else self.opciones[CONF_ANULA_CARGA]
-        self.decision.motivo += f" Ojo: «{nombre}» está encendido y puede apagar la carga."
+        # Al principio: el sensor del motivo se queda con 255 caracteres.
+        self.decision.motivo = f"Ojo: «{nombre}» está encendido y puede apagar la carga. {self.decision.motivo}"
         if not self._aviso_anula:
             self._aviso_anula = True
             _LOGGER.warning("Carga Valle: «%s» está encendido y puede apagar la carga desde la red", nombre)
@@ -680,7 +687,9 @@ class GestorCarga:
             return
         if not (self.decision.cargar or self.decision.estado == plan.CARGARA):
             return
-        self.decision.motivo += f" Ojo: el inversor está en «{parado}» y así no carga desde la red."
+        self.decision.motivo = (
+            f"Ojo: el inversor está en «{parado}» y así no carga desde la red. {self.decision.motivo}"
+        )
         if not self._aviso_parado:
             self._aviso_parado = True
             _LOGGER.warning("Carga Valle: el inversor está en «%s» y así no carga desde la red", parado)
@@ -692,6 +701,7 @@ class GestorCarga:
         celda = self._numero(CONF_CELDA_MAXIMA)
         if celda is None:
             return  # sin dato no se sabe: se sigue contando desde el que había
+        self._vigilar_flotacion(ahora, celda)
         if celda < float(self.instalacion(CONF_TENSION_LLENA)):
             self._llena_desde = None
             return
@@ -702,6 +712,31 @@ class GestorCarga:
         ):  # se apunta cuando empezó a estar llena
             self.ultima_llena = dt_util.as_utc(self._llena_desde)
             _LOGGER.info("Carga Valle: batería llena (celda más alta a %.3f V)", celda)
+
+    def _vigilar_flotacion(self, ahora: datetime, celda: float) -> None:
+        """También está llena si, con la carga desde la red encendida, ya casi no
+        entra corriente: tras llenarse, el BMS pide menos voltaje (flotación)
+        hasta que el SOC baja bastante, y la celda no llega a su umbral."""
+        soc, corriente = self._soc(), self._corriente()
+        if (
+            not self._encendido()
+            or soc is None
+            or corriente is None
+            or soc < SOC_FLOTACION
+            or celda < float(self.instalacion(CONF_TENSION_LLENA)) - TENSION_FLOTACION
+            or not 0 <= corriente < float(self.instalacion(CONF_CORRIENTE_MINIMA))
+        ):
+            self._flota_desde = None
+            return
+        if self._flota_desde is None:
+            self._flota_desde = ahora
+        if ahora - self._flota_desde >= CONFIRMA_FLOTACION and (
+            self.ultima_llena is None or self.ultima_llena < self._flota_desde
+        ):
+            self.ultima_llena = dt_util.as_utc(self._flota_desde)
+            _LOGGER.info(
+                "Carga Valle: batería llena (en flotación: el BMS al %.0f %% y entran %.1f A)", soc, corriente
+            )
 
     def _vigilar_vacia(self, ahora: datetime) -> None:
         """Apunta cuándo se vació: el SOC del BMS a 0 % un rato (lo pone ahí

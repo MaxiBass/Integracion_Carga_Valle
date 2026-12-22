@@ -66,6 +66,9 @@ ESTADOS = (ESPERANDO, CARGARA, CARGANDO, CARGADA, NO_HACE_FALTA, DIA_VALLE, SIN_
 
 # Importación que se da por nula (kWh): no se carga por migajas.
 TOLERANCIA = 0.05
+# Al elegir hasta dónde cargar, cada kWh de más tiene que evitar al menos esta
+# parte de kWh de importación en lo que se cubre.
+ESFUERZO = 0.1
 # SOC simulado a partir del cual se da la batería por llena (con el sol).
 LLENA = 99.0
 # Carga de corrección con el sol: puntos de más sobre lo justo para que el sol
@@ -173,6 +176,11 @@ class Precios:
     llano: float
     punta: float
     excedentes: float = 0.0
+
+
+# Para comparar lo que se evita con lo que se carga cuando no se conocen los
+# precios: unos corrientes de la 2.0TD (importa la proporción, no el valor).
+PRECIOS_TIPICOS = Precios(valle=0.09, llano=0.12, punta=0.21, excedentes=0.04)
 
 
 def ahorro_por_kwh(precios: Precios, bateria: Bateria, periodo: str) -> float:
@@ -352,6 +360,13 @@ def simula_dia(
     return r
 
 
+def de_noche(consumo: Sequence[float], medio: Sequence[float] | None, fin_valle: int) -> list[float]:
+    """El consumo con el que se mira cuánto cabe cargar: hasta el fin del Valle,
+    el medio; después, el de siempre. La prudencia es para lo que hará falta de
+    día; de noche hacía creer que casi no cabía carga."""
+    return list(consumo) if medio is None else [*medio[:fin_valle], *consumo[fin_valle:]]
+
+
 def objetivo(
     consumo: Sequence[float],
     sol: Sequence[float],
@@ -361,22 +376,36 @@ def objetivo(
     desde: float = 8,
     cubrir: Sequence[str] = (PUNTA,),
     tolerancia: float = TOLERANCIA,
+    precios: Precios | None = None,
 ) -> tuple[int, float]:
     """El SOC más bajo (en puntos enteros) a la hora `desde` con el que la
     simulación no importa en los periodos de `cubrir`, y lo que aún
     importaría con él.
 
-    Si ni con el 100 % se consigue, el más bajo a partir del cual cargar más
-    ya no mejora (en más de la tolerancia).
+    Si no se consigue, o los últimos puntos apenas quitan importación, el que
+    menos cuesta: lo que se importa en `cubrir`, más el sol que se exporta por
+    no caber, más un poco por cada punto cargado (`ESFUERZO`). Con una
+    tolerancia fija, unas migajas pedían 10 o 20 puntos más, y a veces por
+    haber más sol.
     """
+    precios = precios or PRECIOS_TIPICOS
+    ahorro = {periodo: max(ahorro_por_kwh(precios, bateria, periodo), 0.0) for periodo in cubrir}
+    esfuerzo = ESFUERZO * max(ahorro.values(), default=0.0)
+    por_exportar = max(perdida_por_kwh(precios, bateria), 0.0) * bateria.kwh_casa / bateria.kwh_sol
     mejor: tuple[int, float] | None = None
+    menor = math.inf
     for soc in range(101):
         simulado = simula_dia(float(soc), consumo, sol, tramos, bateria, desde=desde)
         queda = sum(simulado.importacion[periodo] for periodo in cubrir)
+        coste = (
+            sum(valor * simulado.importacion[periodo] for periodo, valor in ahorro.items())
+            + por_exportar * simulado.exportacion
+            + esfuerzo * bateria.kwh_casa * soc
+        )
+        if coste < menor - 1e-9:
+            mejor, menor = (soc, queda), coste
         if queda <= tolerancia:
-            return soc, queda
-        if mejor is None or queda < mejor[1] - tolerancia:
-            mejor = (soc, queda)
+            break  # con más carga ya no se evita nada
     assert mejor is not None
     return mejor
 
@@ -432,27 +461,32 @@ def planear(
     margen_prevision: float = 15.0,
     soc_maximo: float = 100.0,
     cubrir: Sequence[str] = (PUNTA,),
+    precios: Precios | None = None,
+    consumo_medio: Sequence[float] | None = None,
 ) -> Plan:
     """La carga de una madrugada: `soc` es el de ahora (hora `desde`), y
-    `consumo` y `sol`, los previstos para el día que empieza."""
+    `consumo` y `sol`, los previstos para el día que empieza. `consumo_medio`
+    es el consumo sin la prudencia: con él se mira lo que cabe cargar."""
+    cargando_consumo = de_noche(consumo, consumo_medio, fin_valle)
     prudente = [valor * (1 - margen_prevision / 100) for valor in sol]
     sin = simula_dia(soc, consumo, prudente, tramos, bateria, desde=desde)
     if desde < fin_valle:
         soc_fin_valle = simula_dia(soc, consumo, prudente, tramos, bateria, desde=desde, hasta=fin_valle).soc
     else:
         soc_fin_valle = soc
-    necesario, resto = objetivo(consumo, prudente, tramos, bateria, desde=fin_valle, cubrir=cubrir)
+    necesario, resto = objetivo(consumo, prudente, tramos, bateria, desde=fin_valle, cubrir=cubrir, precios=precios)
     meta = min(float(necesario), soc_maximo)
     carga = meta if meta > soc_fin_valle else None
     cargando = dict(fin_carga=fin_valle, potencia_red=potencia_red)
     posible = soc_fin_valle
     if desde < fin_valle:
         posible = simula_dia(
-            soc, consumo, prudente, tramos, bateria, desde=desde, hasta=fin_valle, objetivo_carga=soc_maximo, **cargando
+            soc, cargando_consumo, prudente, tramos, bateria,
+            desde=desde, hasta=fin_valle, objetivo_carga=soc_maximo, **cargando,
         ).soc
     con = sin
     if carga is not None and desde < fin_valle:
-        con = simula_dia(soc, consumo, prudente, tramos, bateria, desde=desde, objetivo_carga=carga, **cargando)
+        con = simula_dia(soc, cargando_consumo, prudente, tramos, bateria, desde=desde, objetivo_carga=carga, **cargando)
     return Plan(
         necesario=necesario,
         meta=meta,
@@ -504,6 +538,9 @@ class Lectura:
     # día con periodos y de uno de Valle entero.
     consumo: list[float] = field(default_factory=lambda: [CONSUMO_INICIAL] * 24)
     consumo_valle: list[float] = field(default_factory=lambda: [CONSUMO_INICIAL] * 24)
+    # Los mismos sin la prudencia (None: se usan los de arriba).
+    consumo_medio: list[float] | None = None
+    consumo_valle_medio: list[float] | None = None
     # SOC mínimo del inversor en un día de Valle entero.
     soc_minimo_valle: float = 100.0
     # Precios de la tarifa; sin ellos se cubre solo la Punta.
@@ -646,11 +683,20 @@ def decidir(lectura: Lectura, ajustes: Ajustes, memoria: Memoria) -> Decision:
         llena = ahora - timedelta(days=max(lectura.dias_sin_llenar, 0.0))
 
     def resultado(
-        estado: str, cargar: bool, motivo: str, consigna: int | None = None, *, correccion: bool = False
+        estado: str,
+        cargar: bool,
+        motivo: str,
+        consigna: int | None = None,
+        *,
+        correccion: bool = False,
+        por_plan: bool = False,
     ) -> Decision:
+        # `por_plan`: hay que llenarla porque lo pide el plan de esta noche, no
+        # porque toque por días. La casa tampoco debe cortarla por SOC, pero no
+        # queda apuntada: se vuelve a echar cuentas cada minuto.
         if cargar:
             memoria.consigna, memoria.alcanzada = consigna, None
-            if correccion and memoria.correccion is None:
+            if correccion and not por_plan and memoria.correccion is None:
                 memoria.correccion = ahora.isoformat()
         elif memoria.cargando and estado == CARGADA:
             memoria.alcanzada = ahora.isoformat()
@@ -663,6 +709,11 @@ def decidir(lectura: Lectura, ajustes: Ajustes, memoria: Memoria) -> Decision:
         if con_periodos is False:
             return minimo_valle, lectura.consumo_valle
         return tramos, lectura.consumo
+
+    def cargando_en(dia: tuple[tuple[Tramo, ...], list[float]]) -> list[float]:
+        """El consumo de ese día para ver lo que cabe cargar de noche."""
+        medio = lectura.consumo_valle_medio if dia[1] is lectura.consumo_valle else lectura.consumo_medio
+        return de_noche(dia[1], medio, fin)
 
     def toca_llenar(
         dias_al_acabar: float,
@@ -698,7 +749,7 @@ def decidir(lectura: Lectura, ajustes: Ajustes, memoria: Memoria) -> Decision:
             return None
         if memoria.intento_sol is not None and (llena is None or llena < datetime.fromisoformat(memoria.intento_sol)):
             return None  # el último intento no la llenó
-        tramos_dia, consumo_dia = dia
+        tramos_dia, consumo_dia = dia[0], cargando_en(dia)
         prudente = [v * (1 - ajustes.margen_prevision / 100) for v in sol]
 
         def llega(hasta: float) -> bool:
@@ -781,7 +832,17 @@ def decidir(lectura: Lectura, ajustes: Ajustes, memoria: Memoria) -> Decision:
             margen_prevision=ajustes.margen_prevision,
             soc_maximo=ajustes.soc_maximo,
             cubrir=cubrir,
+            precios=lectura.precios,
+            consumo_medio=lectura.consumo_medio,
         )
+
+    def publica_plan() -> None:
+        """Las cuentas de esta noche también con una carga de corrección en
+        marcha, con los kWh que pide llenarla."""
+        if lectura.con_periodos_hoy is not True or not cubrir or soc_real is None or lectura.sol_hoy is None:
+            return
+        datos.update(plan_de(soc_real, lectura.sol_hoy, hora).resumen())
+        datos["energia_kwh"] = round((100.0 - soc_real) * ajustes.bateria.kwh_red, 2)
 
     def al_paso(consigna: int | None = None) -> str:
         """Con la carga en marcha, si con lo que gasta ahora la casa no da
@@ -808,7 +869,8 @@ def decidir(lectura: Lectura, ajustes: Ajustes, memoria: Memoria) -> Decision:
         """De día: si con el consumo previsto no cabe llenarla esta noche."""
         if soc is None or ajustes.potencia_red <= 0:
             return ""
-        tramos_dia, consumo_dia = del_dia(lectura.con_periodos_manana)
+        dia = del_dia(lectura.con_periodos_manana)
+        tramos_dia, consumo_dia = dia[0], cargando_en(dia)
         prudente = [v * (1 - ajustes.margen_prevision / 100) for v in (sol or [0.0] * 24)]
         posible = simula_dia(
             soc, consumo_dia, prudente, tramos_dia, ajustes.bateria, desde=desde, hasta=fin,
@@ -891,6 +953,7 @@ def decidir(lectura: Lectura, ajustes: Ajustes, memoria: Memoria) -> Decision:
             # por SOC con el BMS marcando de más (§9).
             empezada = datetime.fromisoformat(memoria.correccion)
             if llena is None or llena < empezada:
+                publica_plan()
                 motivo = (
                     f"Carga de corrección, empezada a las {empezada:%H:%M} con {sin_llenar()}: se carga desde "
                     f"la red hasta llenarla, sin cortar por SOC, para que el BMS corrija su SOC."
@@ -924,6 +987,7 @@ def decidir(lectura: Lectura, ajustes: Ajustes, memoria: Memoria) -> Decision:
                     f"{en_bms(consigna)} y el sol de hoy la terminará de llenar para que el BMS corrija su SOC."
                 )
                 return resultado(CARGANDO, True, motivo + al_paso(consigna), consigna)
+            publica_plan()
             motivo = (
                 f"Carga de corrección: {sin_llenar()} y el sol de hoy no la llenará. Se carga desde la red "
                 f"hasta llenarla, sin cortar por SOC, para que el BMS corrija su SOC."
@@ -975,7 +1039,7 @@ def decidir(lectura: Lectura, ajustes: Ajustes, memoria: Memoria) -> Decision:
             if not plan.alcanza:
                 motivo += f" Esta noche solo cabe hasta el {_pct(plan.soc_posible)}."
             motivo += al_paso(None if llenar else consigna)
-            return resultado(CARGANDO, True, motivo, consigna, correccion=llenar)
+            return resultado(CARGANDO, True, motivo, consigna, correccion=llenar, por_plan=True)
         if memoria.cargando or memoria.alcanzada is not None:
             cuando = datetime.fromisoformat(memoria.alcanzada) if memoria.alcanzada else ahora
             return resultado(CARGADA, False, f"Cargada a las {cuando:%H:%M}: {hace_falta}.")

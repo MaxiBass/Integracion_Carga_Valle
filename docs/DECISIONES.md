@@ -60,9 +60,17 @@ Simula el día hora a hora, desde ahora hasta medianoche:
 **SOC necesario:** el más bajo a las 08:00 con el que la simulación no
 importa en los periodos que se cubren (la Punta; abajo, cuándo también el
 Llano). Una importación de hasta 0,05 kWh se da por nula: no se
-carga por migajas. Si ni con el 100 % se consigue, el más bajo a partir del
-cual cargar más ya no mejora. Nunca pasa del máximo del ayudante del
-objetivo.
+carga por migajas. Nunca pasa del máximo del ayudante del objetivo.
+
+Desde la v0.4.0, si ni con el 100 % se evita del todo, no se pide más carga por
+cada 0,05 kWh que rebaje: se elige el SOC que menos cuesta, sumando lo que se
+importa en los periodos que se cubren, el sol que se exportaría por no caber y
+un poco por cada punto cargado (`ESFUERZO`: cada kWh cargado de más tiene que
+evitar al menos 0,1). Antes, dos escalones de 0,047 kWh (el consumo propio del
+inversor) bastaban para pedir 10 o 20 puntos más, a veces por haber **más** sol,
+y el estado iba y venía entre «cargará» y «no hará falta». Con cuatro semanas de
+datos reales, la misma Punta y el mismo gasto; repitiéndolas hasta siete con la
+deriva, tres cargas de corrección menos.
 
 **Consigna:** el SOC necesario más lo que la batería perderá parada (o
 ganará con el sol de primera hora) desde ahora hasta las 08:00. Es lo que se
@@ -71,7 +79,10 @@ del momento.
 
 Calcula también cuánto cabe cargar esa noche (la potencia que deja libre la
 casa, hora a hora, hasta las 08:00) y lo dice si no alcanza, y cuánto se
-importaría en Punta y en Llano con y sin carga.
+importaría en Punta y en Llano con y sin carga. Lo que cabe de noche se mira con
+el consumo medio, sin la prudencia (desde la v0.4.0): con ella decía «solo cabe
+hasta el 30 %» noches en las que cabía mucho más, y descartaba que el sol
+terminara la carga de corrección.
 
 **Qué periodos cubrir.** Con los precios (€/kWh de Valle, Llano, Punta y
 excedentes, de cuatro entidades opcionales) se mira, para el Llano y para
@@ -168,8 +179,11 @@ Y nada más:
 
 - **Nunca apaga nada.** Parar la carga al llegar, con sol o al acabar el
   Valle es cosa de lo que haya detrás del interruptor. La integración no
-  escribe en el inversor. Así, si Home Assistant o la integración fallan a
-  media noche, la carga se para igual.
+  escribe en el inversor. Así, si la integración falla a media noche, la carga
+  se para igual. Si lo que hay detrás es una automatización de Home Assistant
+  (como en la casa del autor) y cae **Home Assistant entero**, nadie la para: el
+  inversor sigue cargando, también en Llano y Punta, hasta que vuelva o se llene
+  la batería.
 - Si el interruptor se apaga antes de llegar (alguien lo para, o lo de
   detrás rechaza la carga), lo vuelve a intentar pasados 5 minutos. Como
   mucho tres veces por noche; a la tercera lo deja y avisa en el registro.
@@ -288,6 +302,14 @@ lleno o vacío. Los días sin llenarse siguen contando desde la última carga
 completa: el BMS solo se corrige en el 0 %, y la carga de corrección sigue
 haciendo falta.
 
+**Llena en flotación** (desde la v0.4.0). Después de llenarse, el BMS puede
+pedir menos voltaje hasta que el SOC baja bastante. Una carga «hasta llenarla»
+que empiece entonces no llega nunca al umbral de la celda, y la carga completa no
+se apuntaba. También se da por llena si, con la carga desde la red encendida,
+durante 30 minutos seguidos el BMS marca 98 % o más, entra menos corriente que
+`corriente_minima` y la celda más alta está a menos de 0,08 V de su umbral (si no
+entrara corriente porque el inversor no la da, la celda estaría más baja).
+
 **Qué cambia en la decisión.** Se simula en la escala real: el SOC estimado y
 los mínimos del inversor menos la deriva, porque el inversor para de
 descargar cuando el **BMS** marca el mínimo. La consigna se escribe en la
@@ -299,15 +321,18 @@ BMS, porque los mínimos también van en ella. Cambia en los dos extremos:
   tramo, ese tramo da menos energía de la que parece, y se carga más.
 - **Arriba**: si lo necesario más la deriva no cabe en el 100 % del BMS, hay
   que llenarla, y la casa no debe cortar por SOC: el BMS llega al 100 % antes
-  de que esté llena. Se trata como una carga de corrección.
+  de que esté llena. «Carga de corrección» se enciende, pero desde la v0.4.0 no
+  queda apuntada: se vuelve a decidir cada minuto y, si la previsión mejora,
+  deja de hacer falta. Lo de abajo («una vez empezada sigue hasta que se llene»)
+  queda para las que tocan por días.
 
 **Carga de corrección.** Si al acabar el día habrán pasado `dias_correccion`
 días o más (3 por defecto) sin llenarse y la simulación con el sol de ese día
 (con el margen) no llega al 99 %, a las 00:05 se carga desde la red con la
 consigna al 100 % y `binary_sensor.carga_valle_carga_correccion` encendido
 (solo con «Control»). Sin mirar precios: es el coste de que el SOC sea de
-fiar. También los días de Valle entero. Una vez empezada (también la de
-«Arriba»), sigue hasta que se llene, aunque al subir el SOC la simulación
+fiar. También los días de Valle entero. Una vez empezada,
+sigue hasta que se llene, aunque al subir el SOC la simulación
 ya diga que el sol bastaría: se decide cada minuto con el SOC de ese momento
 y, si no, a mitad de carga dejaría de ser de corrección y la casa podría
 cortarla por SOC con el BMS marcando de más (pasó la primera noche, v0.3.0).
