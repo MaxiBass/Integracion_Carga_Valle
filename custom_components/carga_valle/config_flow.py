@@ -45,6 +45,7 @@ from .const import (
     CONF_PREVISION_HOY,
     CONF_PREVISION_MANANA,
     CONF_SOC,
+    CONF_SOC_PROPIO,
     CONF_TARIFA_HOY,
     CONF_TARIFA_MANANA,
     CONF_TENSION_LLENA,
@@ -88,6 +89,7 @@ ESQUEMA = vol.Schema(
         vol.Optional(CONF_MINIMO_VALLE): _NUMERO,
         **{vol.Optional(clave): _NUMERO for clave in CONF_PRECIOS},
         # La batería por dentro (docs/DECISIONES.md §9).
+        vol.Optional(CONF_SOC_PROPIO): _SENSOR,
         vol.Optional(CONF_CELDA_MAXIMA): _SENSOR,
         vol.Optional(CONF_TENSION_LLENA, default=INSTALACION_POR_DEFECTO[CONF_TENSION_LLENA]): _caja(
             2.5, 4.5, 0.01, "V"
@@ -169,6 +171,9 @@ class OpcionesCargaValle(OptionsFlowWithReload):
         if CONF_ESTADO_INVERSOR not in opciones:
             # Y las de antes del estado del inversor (v0.3.4).
             opciones.update({k: v for k, v in _sugeridas(self.hass).items() if k == CONF_ESTADO_INVERSOR})
+        if CONF_SOC_PROPIO not in opciones:
+            # Y las de antes del SOC propio (v0.5.0).
+            opciones.update({k: v for k, v in _sugeridas(self.hass).items() if k == CONF_SOC_PROPIO})
         return self.async_show_form(
             step_id="init",
             data_schema=self.add_suggested_values_to_schema(ESQUEMA, user_input or opciones),

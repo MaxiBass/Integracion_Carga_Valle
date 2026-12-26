@@ -672,6 +672,7 @@ FUENTES = {
     **{f"minimo_{n}": f"input_number.prog_{n}_soc" for n in range(1, 7)},
     "minimo_valle": "input_number.soc_objetivo_fin_de_semana",
     **{f"precio_{p}": f"input_number.precio_{p}" for p in ("valle", "llano", "punta", "excedentes")},
+    "soc_propio": "sensor.bateria_soc_propio",
     "celda_maxima": "sensor.bms_1_bms_cell_voltage_max_value",
     "corriente_bateria": "sensor.bms_1_bms_courant_total",
     "anula_carga": "input_boolean.apagar_carga_de_grid_segun_prevision_solar",
@@ -832,6 +833,7 @@ async def _recorrido(directorio: Path) -> None:
         precios = {"valle": 0.09, "llano": 0.12, "punta": 0.21, "excedentes": 0.04}
         for periodo, precio in precios.items():
             fuente(f"precio_{periodo}", precio, unit_of_measurement="EUR/kWh")
+        fuente("soc_propio", "unknown", unit_of_measurement="%")  # sin dato: la deriva, por días
         fuente("celda_maxima", 3.30, unit_of_measurement="V")
         fuente("corriente_bateria", 20.0, unit_of_measurement="A")
         fuente("anula_carga", "off", friendly_name="Apagar la carga según la previsión")
@@ -1051,13 +1053,14 @@ async def _recorrido(directorio: Path) -> None:
         hass.config_entries.async_update_entry(
             entrada,
             options={k: v for k, v in entrada.options.items()
-                     if k not in ("celda_maxima", "corriente_bateria", "tension_llena", "aviso_entidades")},
+                     if k not in ("celda_maxima", "corriente_bateria", "tension_llena", "aviso_entidades", "soc_propio")},
         )
         flujo_viejo = await hass.config_entries.options.async_init(entrada.entry_id)
         sugeridos = {str(k): (k.description or {}).get("suggested_value") for k in flujo_viejo["data_schema"].schema}
         comprobar(sugeridos.get("celda_maxima") == FUENTES["celda_maxima"]
                   and sugeridos.get("corriente_bateria") == FUENTES["corriente_bateria"],
                   "en una entrada de antes de vigilar la batería, Configurar sugiere la celda y la corriente")
+        comprobar(sugeridos.get("soc_propio") == FUENTES["soc_propio"], "y el SOC propio, si existe")
         hass.config_entries.options.async_abort(flujo_viejo["flow_id"])
         nuevas = {k: v for k, v in datos.items() if k != "tarifa_manana"}
         r = await hass.config_entries.options.async_configure(flujo["flow_id"], nuevas)
@@ -1268,6 +1271,59 @@ async def _recorrido(directorio: Path) -> None:
         comprobar(g3.ultima_vacia == hora_vacia + timedelta(hours=1),
                   "sin vaciado apuntado, saca el último del historial (el final de la hora en que el BMS marcó 0 %)")
         g3.ultima_vacia = ultima
+
+        print("\n  · el SOC propio: la deriva, medida")
+        ESTIMADO = "sensor.carga_valle_soc_estimado"
+
+        def medido():
+            e = estado(ESTIMADO)
+            return float(e.state), e.attributes["deriva"], e.attributes["origen_deriva"]
+
+        g4 = gestor()
+        comprobar(medido()[2] == "por_dias" and g4.medida is None, "sin dato del SOC propio, por días como antes")
+        soc(37)
+        fuente("soc_propio", 25.0, unit_of_measurement="%")
+        await avanzar(1)
+        comprobar(medido() == (25.0, 12.0, "medida") and estado("sensor.carga_valle_margen_soc").state == "2.0"
+                  and casi(g4.decision.datos["deriva"], 12.0) and casi(g4.decision.datos["soc_estimado"], 25.0),
+                  "con él, la deriva es lo que los separa (37 − 25 = 12), y se decide con ella")
+        soc(25)
+        await avanzar(1)
+        comprobar(medido() == (25.0, 0.0, "medida") and g4.medida[0] == 0.0,
+                  "se corrige el SOC del BMS a 25: la deriva pasa a 0 y el SOC estimado no se mueve")
+        soc(28)
+        await avanzar(1)
+        hass.states.async_set(FUENTES["soc_propio"], "unavailable")
+        await avanzar(60 * 24)
+        real, deriva4, origen = medido()
+        comprobar(origen == "por_dias" and casi(deriva4, 3 + 2.5, 0.11) and casi(real, 28 - 5.5, 0.11)
+                  and casi(float(estado("sensor.carga_valle_margen_soc").state), 2 + 1.25, 0.11),
+                  f"si falta un día, sigue por días desde lo último medido, no desde el último vaciado ({deriva4})")
+        soc(50)
+        fuente("soc_propio", 51.5, unit_of_measurement="%")
+        await avanzar(1)
+        comprobar(medido() == (50.0, 0.0, "medida"), "si el propio marca algo más que el BMS, manda el BMS")
+        fuente("soc_propio", 80.0, unit_of_measurement="%")
+        await avanzar(1)
+        comprobar(medido()[2] == "por_dias" and medido()[1] < 0.1, "si marca mucho más, no es creíble y no se usa")
+        soc(50)
+        fuente("soc_propio", 42.0, unit_of_measurement="%")
+        await avanzar(1)
+        apuntada = g4.medida
+        await avanzar(30)
+        comprobar(g4.medida == apuntada, "sin cambios, no reescribe la medida cada minuto (el disco se aplazaría)")
+        await avanzar(31)
+        comprobar(g4.medida[0] == 8.0 and g4.medida[1] > apuntada[1], "a la hora, la refresca")
+        apuntada = g4.medida
+        await hass.config_entries.async_reload(entrada.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        entrada = hass.config_entries.async_entries(DOMINIO)[0]
+        comprobar(gestor().medida == apuntada, "la última medida sobrevive a un reinicio")
+        gestor().ultima_llena = reloj.t + timedelta(minutes=1)
+        hass.states.async_set(FUENTES["soc_propio"], "unknown")
+        await avanzar(2)
+        comprobar(medido()[1] < 0.1, "si se llena después de la última medida, por días cuenta desde que se llenó")
+        gestor().ultima_llena = reloj.t
 
         ultimo = gestor()
         comprobar(await hass.config_entries.async_unload(entrada.entry_id), "la entrada se descarga")

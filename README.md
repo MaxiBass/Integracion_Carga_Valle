@@ -90,14 +90,14 @@ marcha.
 | `switch.carga_valle_sol_termina` | Encendido: la carga de corrección carga desde la red solo lo justo para que el sol la termine de llenar, si puede, y si hoy y mañana son Valle entero y el sol de mañana la llena, hoy no carga. Apagado: la llena la red |
 | `number.carga_valle_margen_prevision` | Cuánto se le quita a la previsión solar (15 %) |
 | `number.carga_valle_prudencia` | Desviaciones típicas que se suman al consumo medio (1) |
-| `sensor.carga_valle_soc_estimado` | SOC real estimado: el del BMS menos la deriva. En los atributos, el del BMS, la deriva y el margen |
+| `sensor.carga_valle_soc_estimado` | SOC real estimado: el del BMS menos la deriva. En los atributos, el del BMS, la deriva, si es medida o por días (`origen_deriva`) y el margen |
 | `sensor.carga_valle_margen_soc` | ± del SOC estimado |
 | `sensor.carga_valle_ultima_carga_completa` | Cuándo se llenó la batería por última vez |
 | `sensor.carga_valle_dias_sin_carga_completa` | Días desde entonces |
 | `binary_sensor.carga_valle_carga_correccion` | La carga en marcha es de corrección: la automatización de la casa no debe cortarla por SOC, sino al llenarse |
 | `binary_sensor.carga_valle_carga_sin_arrancar` | La carga desde la red está encendida en Valle y la batería no carga |
 | `number.carga_valle_dias_correccion` | Días sin llenarse a partir de los que hay carga de corrección (3) |
-| `number.carga_valle_deriva_soc` | Puntos que el SOC del BMS se desvía cada día sin llenarse (2,5) |
+| `number.carga_valle_deriva_soc` | Puntos que el SOC del BMS se desvía cada día sin llenarse (2,5). Con SOC propio, solo se usa mientras ese sensor no dé dato |
 
 ## Qué necesita
 
@@ -131,6 +131,9 @@ Opcional:
 - Los **precios** en €/kWh de Valle, Llano y Punta (por ejemplo, ayudantes
   `input_number`) y, si se quiere, el de los excedentes (sin él, 0). Sin
   ellos, o si alguno no está disponible, cubre solo la Punta.
+- Un **SOC propio**, más de fiar que el del BMS (por ejemplo, una cuenta de Ah
+  hecha en Home Assistant). La deriva se mide contra él en vez de suponerla por
+  días, y corregir a mano el SOC del BMS no descuadra la cuenta.
 - El **voltaje de la celda más alta** del BMS y el de batería llena (3,44 V
   por defecto). Sin él no se estima la deriva ni hay cargas de corrección.
 - La **corriente de la batería** (positiva cargando, o marcar que es

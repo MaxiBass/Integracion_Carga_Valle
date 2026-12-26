@@ -51,6 +51,7 @@ from .const import (
     LIBRE_MINIMO,
     AJUSTES_POR_DEFECTO,
     APRENDER_DESDE,
+    CAMBIO_MEDIDA,
     CONF_ANULA_CARGA,
     CONF_AVISO,
     CONF_AVISO_ENTIDADES,
@@ -80,6 +81,7 @@ from .const import (
     CONF_PREVISION_MANANA,
     CONF_PRUDENCIA,
     CONF_SOC,
+    CONF_SOC_PROPIO,
     CONF_TARIFA_HOY,
     CONF_TARIFA_MANANA,
     CONF_TENSION_LLENA,
@@ -88,6 +90,7 @@ from .const import (
     SOC_FLOTACION,
     SOC_VACIA,
     TENSION_FLOTACION,
+    DESVIO_IMPOSIBLE,
     DIAS_BUSCA_LLENA,
     DIAS_SEMILLA,
     DIAS_TARIFA_GUARDADOS,
@@ -101,12 +104,14 @@ from .const import (
     INSTALACION_POR_DEFECTO,
     INTERVALO,
     MARGEN_DERIVA,
+    MARGEN_MEDIDA,
     MARGEN_ORDEN,
     MAX_ENCENDIDOS,
     MINIMO_VALLE_POR_DEFECTO,
     MINIMOS_POR_DEFECTO,
     REINTENTO,
     REINTENTO_APRENDER,
+    REPASO_MEDIDA,
     RETRASO_GUARDADO,
     VERSION_ALMACEN,
 )
@@ -277,6 +282,9 @@ class GestorCarga:
         self.ultima_vacia: datetime | None = None
         self._vacia_desde: datetime | None = None
         self._buscada_vacia = False
+        # La última deriva medida contra el SOC propio (puntos, y cuándo): si
+        # ese SOC falta, se sigue contando por días desde ella.
+        self.medida: tuple[float, datetime] | None = None
         # Vigilancia de la carga: cuándo se vio encendida, cuándo empezó a
         # tocar que cargue, la última vez que se vio cargar y el aviso.
         self._encendida_en: datetime | None = None
@@ -331,6 +339,14 @@ class GestorCarga:
             vacia = None
         if vacia is not None and vacia.tzinfo is not None:
             self.ultima_vacia = dt_util.as_utc(vacia)
+        try:
+            puntos, cuando = datos["medida"]
+            puntos, cuando = float(puntos), datetime.fromisoformat(cuando)
+        except (KeyError, TypeError, ValueError):
+            pass
+        else:
+            if 0 <= puntos <= 100 and cuando.tzinfo is not None:
+                self.medida = (puntos, dt_util.as_utc(cuando))
 
     @callback
     def async_arrancar(self) -> None:
@@ -385,6 +401,7 @@ class GestorCarga:
             "minimo_valle": self.minimo_valle,
             "ultima_llena": None if self.ultima_llena is None else self.ultima_llena.isoformat(),
             "ultima_vacia": None if self.ultima_vacia is None else self.ultima_vacia.isoformat(),
+            "medida": None if self.medida is None else [round(self.medida[0], 1), self.medida[1].isoformat()],
         }
 
     # ── Ajustes ────────────────────────────────────────────────────────
@@ -545,28 +562,59 @@ class GestorCarga:
         """La última vez que el BMS corrigió su SOC: al llenarse o al vaciarse."""
         return max((m for m in (self.ultima_llena, self.ultima_vacia) if m is not None), default=None)
 
+    def deriva_medida(self) -> float | None:
+        """Los puntos que el SOC del BMS marca por encima del SOC propio. None
+        si no hay SOC propio, no da dato o la diferencia no es creíble."""
+        soc, propio = self._soc(), self._numero(CONF_SOC_PROPIO)
+        if soc is None or propio is None or not 0 <= propio <= 100 or soc - propio <= -DESVIO_IMPOSIBLE:
+            return None
+        return max(soc - propio, 0.0)
+
+    def _apuntar_medida(self, ahora: datetime) -> None:
+        medida = self.deriva_medida()
+        if medida is None:
+            return
+        if (
+            self.medida is None
+            or abs(medida - self.medida[0]) >= CAMBIO_MEDIDA
+            or not timedelta(0) <= ahora - self.medida[1] < REPASO_MEDIDA
+        ):
+            self.medida = (medida, dt_util.as_utc(ahora))
+
     def estimacion(self, ahora: datetime | None = None) -> tuple[float | None, float, float]:
         """Días desde la última carga completa (None: no se sabe), puntos que
-        el SOC del BMS marca de más (la deriva desde que corrigió su SOC por
-        última vez, al llenarse o al vaciarse) y el margen de esa deriva."""
+        el SOC del BMS marca de más (la deriva) y el margen de esa deriva.
+
+        Con SOC propio, la deriva es lo que los separa ahora: si alguien corrige
+        el SOC del BMS, se ve al momento. Si falta, se cuenta por días desde la
+        última medida o desde que el BMS corrigió su SOC (al llenarse o al
+        vaciarse), lo más reciente."""
         ahora = ahora or _ahora()
         dias = None
         if self.ultima_llena is not None:
             dias = max((ahora - self.ultima_llena).total_seconds() / 86400, 0.0)
-        desde = self.recalibrado()
+        if (medida := self.deriva_medida()) is not None:
+            return dias, medida, MARGEN_MEDIDA
+        desde, puntos, margen = self.recalibrado(), 0.0, 0.0
+        if self.medida is not None and self.opciones.get(CONF_SOC_PROPIO) and (
+            desde is None or self.medida[1] > desde
+        ):
+            (puntos, desde), margen = self.medida, MARGEN_MEDIDA
         if desde is None:
             return dias, 0.0, 0.0
-        deriva = max((ahora - desde).total_seconds() / 86400, 0.0) * float(self.opcion(CONF_DERIVA))
-        return dias, deriva, deriva * MARGEN_DERIVA
+        por_dias = max((ahora - desde).total_seconds() / 86400, 0.0) * float(self.opcion(CONF_DERIVA))
+        return dias, puntos + por_dias, margen + por_dias * MARGEN_DERIVA
 
-    def soc_estimado(self) -> dict[str, float | None]:
+    def soc_estimado(self) -> dict[str, float | str | None]:
         """El SOC real estimado (el del BMS menos la deriva), con su margen."""
         soc = self._soc()
         _dias, deriva, margen = self.estimacion()
+        origen = "por_dias" if self.deriva_medida() is None else "medida"
         if soc is None:
             return {
                 "estimado": None,
                 "soc_bms": None,
+                "origen_deriva": origen,
                 "ultima_vacia": None if self.ultima_vacia is None else self.ultima_vacia.isoformat(),
                 "deriva": round(deriva, 1),
                 "margen": round(margen, 1),
@@ -575,6 +623,7 @@ class GestorCarga:
         return {
             "estimado": round(real, 1),
             "soc_bms": soc,
+            "origen_deriva": origen,
             "ultima_vacia": None if self.ultima_vacia is None else self.ultima_vacia.isoformat(),
             "deriva": round(deriva, 1),
             "margen": round(margen, 1),
@@ -640,6 +689,7 @@ class GestorCarga:
         ahora = _ahora()
         self._vigilar_llena(ahora)
         self._vigilar_vacia(ahora)
+        self._apuntar_medida(ahora)
         self._quizas_buscar_llena()
         self._quizas_buscar_vacia()
         lectura = self._leer(ahora)
@@ -1106,6 +1156,8 @@ class GestorCarga:
             "encendidos_esta_noche": self.encendidos,
             "ultima_llena": None if self.ultima_llena is None else self.ultima_llena.isoformat(),
             "ultima_vacia": None if self.ultima_vacia is None else self.ultima_vacia.isoformat(),
+            "deriva_medida": self.deriva_medida(),
+            "ultima_medida": None if self.medida is None else [self.medida[0], self.medida[1].isoformat()],
             "estimacion": dict(zip(("dias", "deriva", "margen"), self.estimacion(), strict=True)),
             "vigilancia": {
                 "sin_arrancar": self.sin_arrancar,

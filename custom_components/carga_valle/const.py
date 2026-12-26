@@ -35,6 +35,9 @@ CONF_POTENCIA_RED = "potencia_red"
 # celda más alta, para saber cuándo se ha llenado de verdad, y la corriente,
 # para comprobar que la carga desde la red ha arrancado.
 CONF_CELDA_MAXIMA = "celda_maxima"
+# Otro SOC de la batería, de fiar (p. ej. una cuenta propia de Ah): lo que el del
+# BMS se separa de él es la deriva, medida en vez de supuesta por días.
+CONF_SOC_PROPIO = "soc_propio"
 CONF_CORRIENTE = "corriente_bateria"
 # Avisos: a quién (una entidad notify) y qué entidades enseñar en el aviso.
 CONF_AVISO = "aviso"
@@ -69,6 +72,7 @@ PRINCIPALES = (
     CONF_PREVISION_MANANA,
     CONF_OBJETIVO_CARGA,
     CONF_INTERRUPTOR_CARGA,
+    CONF_SOC_PROPIO,
     CONF_CELDA_MAXIMA,
     CONF_CORRIENTE,
 )
@@ -97,6 +101,7 @@ SUGERIDAS = {
     **{clave: f"input_number.prog_{n}_soc" for n, clave in enumerate(CONF_MINIMOS, start=1)},
     CONF_MINIMO_VALLE: "input_number.soc_objetivo_fin_de_semana",
     **{clave: f"input_number.{clave}" for clave in CONF_PRECIOS},
+    CONF_SOC_PROPIO: "sensor.bateria_soc_propio",
     CONF_CELDA_MAXIMA: "sensor.bms_1_bms_cell_voltage_max_value",
     CONF_CORRIENTE: "sensor.bms_1_bms_courant_total",
     CONF_ANULA_CARGA: "input_boolean.apagar_carga_de_grid_segun_prevision_solar",
@@ -151,6 +156,15 @@ NUMEROS = {
 # El margen del SOC estimado: esta parte de la deriva, arriba o abajo (la
 # deriva diaria sale de pocos días de datos).
 MARGEN_DERIVA = 0.5
+# Con la deriva medida (`soc_propio`): el margen de esa medida, en puntos.
+MARGEN_MEDIDA = 2.0
+# El BMS se desvía hacia arriba: si marca estos puntos MENOS que el SOC propio (o
+# más aún), uno de los dos no es de fiar y esa medida no se usa.
+DESVIO_IMPOSIBLE = 5.0
+# La última medida se guarda en disco solo si cambia estos puntos o pasa este rato
+# (cada minuto aplazaría la escritura sin fin: docs/DECISIONES.md §6).
+CAMBIO_MEDIDA = 1.0
+REPASO_MEDIDA = timedelta(hours=1)
 # Una carga completa: la celda más alta por encima de su umbral este rato.
 CONFIRMA_LLENA = timedelta(seconds=60)
 # También está llena en flotación (el BMS pide menos voltaje tras llenarse): con

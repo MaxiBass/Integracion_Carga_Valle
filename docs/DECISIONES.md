@@ -216,6 +216,7 @@ En `.storage/carga_valle` guarda:
 
 - los dos perfiles y hasta qué día ha aprendido;
 - lo que dijo el sensor de tarifa los últimos 40 días;
+- la última deriva medida (§9), solo si cambia 1 punto o pasa una hora;
 - los últimos SOC mínimos conocidos, para seguir con ellos si sus entidades
   dejan de estar disponibles;
 - la memoria de la noche: la consigna, si estaba cargando y a qué hora
@@ -301,6 +302,28 @@ final de la hora en que el mínimo fue 0) y la deriva cuenta desde lo último,
 lleno o vacío. Los días sin llenarse siguen contando desde la última carga
 completa: el BMS solo se corrige en el 0 %, y la carga de corrección sigue
 haciendo falta.
+
+**La deriva, medida** (desde la v0.5.0; `soc_propio`, opcional). Contar por días
+falla de dos maneras: la deriva de verdad depende de la energía que entra y sale,
+no de los días; y si alguien corrige el SOC del BMS (a mano o con una
+automatización), se seguía restando un desvío que ya no existía. Con otro SOC más
+de fiar, la deriva es lo que el BMS marca por encima de él en ese momento.
+
+- No se sustituye el SOC del BMS por el propio: el inversor para de descargar, y
+  la casa corta la carga, con el del BMS. Hacen falta los dos: el propio dice
+  cuánta batería hay y la diferencia pasa la consigna y los mínimos de una escala
+  a la otra.
+- Si el SOC propio marca más que el BMS, la deriva es 0 (se cree al más bajo). Si
+  marca 5 puntos más o peor (`DESVIO_IMPOSIBLE`), esa medida no se usa: el BMS se
+  desvía hacia arriba, así que uno de los dos está mal.
+- Si el SOC propio falta, se sigue por días, con `deriva_soc`, desde la última
+  medida (`medida`, en disco) o desde la última vez que el BMS se corrigió solo, lo
+  más reciente. Una corrección hecha mientras falta no se ve hasta que vuelve.
+- Si el sensor propio se crea de nuevo y arranca copiando el SOC del BMS, la deriva
+  sale 0 hasta la primera carga completa. No se puede distinguir de una corrección.
+- Las cargas de corrección siguen igual, por días: el SOC propio también necesita
+  una carga completa de vez en cuando para recolocarse.
+- El margen es de 2 puntos (`MARGEN_MEDIDA`), más lo de por días si falta.
 
 **Llena en flotación** (desde la v0.4.0). Después de llenarse, el BMS puede
 pedir menos voltaje hasta que el SOC baja bastante. Una carga «hasta llenarla»
